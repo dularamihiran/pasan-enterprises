@@ -12,6 +12,7 @@ import {
   UserCircleIcon,
   UserIcon
 } from '@heroicons/react/24/outline';
+import StatCards from './StatCards';
 import { handleApiError } from '../services/apiService';
 import { formatCurrency } from '../utils/documentTotals';
 
@@ -26,7 +27,9 @@ export const formatDateTime = (date) =>
 
 // List page shared by proforma invoices and sales orders, newest first.
 //  - fetchPage:     ({ page, limit, search? }) => API response
-//  - refreshKey:    change it to load the list again
+//  - fetchStats:    () => API response with the numbers for the stat cards
+//  - getStatCards:  (stats) => cards for StatCards
+//  - refreshKey:    change it to load the list and stats again
 //  - renderBadges / renderMeta / renderActions / renderDetails: (record) => content
 const SalesDocumentList = ({
   title,
@@ -36,6 +39,8 @@ const SalesDocumentList = ({
   onAdd,
   searchPlaceholder,
   fetchPage,
+  fetchStats,
+  getStatCards,
   refreshKey,
   getNumber,
   renderBadges,
@@ -53,6 +58,7 @@ const SalesDocumentList = ({
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [expandedId, setExpandedId] = useState(null);
+  const [stats, setStats] = useState(null);
 
   // Debounce the search box
   useEffect(() => {
@@ -88,6 +94,22 @@ const SalesDocumentList = ({
     };
   }, [fetchPage, query, refreshKey]);
 
+  // The cards are extra: if they fail to load, the list still works without them
+  useEffect(() => {
+    let cancelled = false;
+    fetchStats()
+      .then((response) => {
+        if (!cancelled) setStats(response.data.data);
+      })
+      .catch((err) => {
+        console.error(`Failed to load ${documentName} stats:`, err);
+        if (!cancelled) setStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchStats, documentName, refreshKey]);
+
   const errorMessage = error || loadError;
 
   return (
@@ -120,6 +142,8 @@ const SalesDocumentList = ({
           <span className="text-sm sm:text-base">{successMessage}</span>
         </div>
       )}
+
+      {stats && <StatCards cards={getStatCards(stats)} />}
 
       <div className="relative mb-6">
         <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />

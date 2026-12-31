@@ -1,10 +1,18 @@
 import { useState } from 'react';
-import { ArrowDownTrayIcon, ArrowRightIcon } from '@heroicons/react/24/outline';
+import {
+  ArrowDownTrayIcon,
+  ArrowRightIcon,
+  BanknotesIcon,
+  CalendarDaysIcon,
+  CheckCircleIcon,
+  ClockIcon
+} from '@heroicons/react/24/outline';
 import ProformaInvoiceForm from '../components/ProformaInvoiceForm';
 import SalesDocumentDetails from '../components/SalesDocumentDetails';
 import SalesDocumentList, { actionButtonClass } from '../components/SalesDocumentList';
 import { proformaInvoiceAPI } from '../services/apiService';
 import { downloadProformaInvoicePDF } from '../services/salesDocumentPdf';
+import { formatCurrency } from '../utils/documentTotals';
 
 const Terms = ({ text }) => (
   <div className="bg-slate-50 rounded-lg p-4">
@@ -14,6 +22,18 @@ const Terms = ({ text }) => (
     </ol>
   </div>
 );
+
+const getStatCards = (stats) => [
+  {
+    title: `${new Date().toLocaleString('en-US', { month: 'long' })} Proforma Invoices`,
+    value: stats.thisMonthCount,
+    icon: CalendarDaysIcon,
+    gradient: 'from-blue-500 to-blue-600'
+  },
+  { title: 'Awaiting Conversion', value: stats.awaitingCount, icon: ClockIcon, gradient: 'from-orange-500 to-orange-600' },
+  { title: 'Value Awaiting Conversion', value: formatCurrency(stats.awaitingValue), icon: BanknotesIcon, gradient: 'from-violet-500 to-violet-600' },
+  { title: 'Converted to Sales Orders', value: stats.convertedCount, icon: CheckCircleIcon, gradient: 'from-green-500 to-green-600' }
+];
 
 // onConvert(proforma) opens the Sales Orders page, auto-filled from the proforma invoice
 const ProformaInvoices = ({ onConvert }) => {
@@ -56,6 +76,8 @@ const ProformaInvoices = ({ onConvert }) => {
       }}
       searchPlaceholder="Search by proforma number, customer, phone, machine, serial number or created by..."
       fetchPage={proformaInvoiceAPI.getAll}
+      fetchStats={proformaInvoiceAPI.getStats}
+      getStatCards={getStatCards}
       getNumber={(proforma) => proforma.proformaNumber}
       renderBadges={(proforma) => proforma.salesOrderNumber && (
         <span className="text-xs font-medium px-2 py-1 rounded-full bg-green-100 text-green-700">

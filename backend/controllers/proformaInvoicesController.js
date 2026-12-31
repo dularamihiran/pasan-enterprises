@@ -58,7 +58,39 @@ const getAllProformaInvoices = async (req, res) => {
   }
 };
 
+// @desc    Get the summary numbers shown above the proforma invoices list
+// @route   GET /api/proforma-invoices/stats
+// @access  Private (requires logged-in user)
+const getProformaInvoiceStats = async (req, res) => {
+  try {
+    const today = new Date();
+    const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+
+    const [thisMonthCount, convertedCount, [awaiting]] = await Promise.all([
+      ProformaInvoice.countDocuments({ createdAt: { $gte: startOfMonth } }),
+      ProformaInvoice.countDocuments({ salesOrderId: { $exists: true } }),
+      ProformaInvoice.aggregate([
+        { $match: { salesOrderId: { $exists: false } } },
+        { $group: { _id: null, count: { $sum: 1 }, value: { $sum: '$finalTotal' } } }
+      ])
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        thisMonthCount,
+        convertedCount,
+        awaitingCount: awaiting?.count || 0,
+        awaitingValue: awaiting?.value || 0
+      }
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to fetch proforma invoice stats');
+  }
+};
+
 module.exports = {
   createProformaInvoice,
-  getAllProformaInvoices
+  getAllProformaInvoices,
+  getProformaInvoiceStats
 };

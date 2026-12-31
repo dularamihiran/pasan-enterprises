@@ -4,6 +4,7 @@ const { authenticateToken } = require('../middleware/auth');
 const {
   createSalesOrder,
   getAllSalesOrders,
+  getSalesOrderStats,
   updateSalesOrder,
   addPayment
 } = require('../controllers/salesOrdersController');
@@ -12,6 +13,11 @@ const {
 // @desc    List saved sales orders (paginated, searchable)
 // @access  Private
 router.get('/', authenticateToken, getAllSalesOrders);
+
+// @route   GET /api/sales-orders/stats
+// @desc    Summary numbers for the stat cards
+// @access  Private
+router.get('/stats', authenticateToken, getSalesOrderStats);
 
 // @route   POST /api/sales-orders
 // @desc    Save a new sales order, optionally from a proforma invoice

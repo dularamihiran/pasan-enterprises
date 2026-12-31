@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ArrowDownTrayIcon, ArrowRightIcon, BanknotesIcon, DocumentCheckIcon, PencilSquareIcon } from '@heroicons/react/24/outline';
+import {
+  ArrowDownTrayIcon,
+  ArrowRightIcon,
+  BanknotesIcon,
+  ClipboardDocumentListIcon,
+  DocumentCheckIcon,
+  ExclamationTriangleIcon,
+  PencilSquareIcon,
+  ScaleIcon
+} from '@heroicons/react/24/outline';
 import AddPaymentModal from '../components/AddPaymentModal';
 import SalesDocumentDetails from '../components/SalesDocumentDetails';
 import SalesDocumentList, { actionButtonClass, formatDateTime } from '../components/SalesDocumentList';
@@ -18,6 +27,14 @@ const STATUS_BADGES = {
   partial: { label: 'Partially Paid', className: 'bg-orange-100 text-orange-700' },
   full: { label: 'Fully Paid', className: 'bg-green-100 text-green-700' }
 };
+
+// All four only cover orders that are not invoiced yet
+const getStatCards = (stats) => [
+  { title: 'Open Orders (Not Invoiced)', value: stats.openCount, icon: ClipboardDocumentListIcon, gradient: 'from-blue-500 to-blue-600' },
+  { title: 'Received for Open Orders', value: formatCurrency(stats.paidAmount), icon: BanknotesIcon, gradient: 'from-green-500 to-green-600' },
+  { title: 'Balance to Collect', value: formatCurrency(stats.balanceAmount), icon: ScaleIcon, gradient: 'from-orange-500 to-orange-600' },
+  { title: 'Overdue Payments', value: stats.overdueCount, icon: ExclamationTriangleIcon, gradient: 'from-red-500 to-red-600' }
+];
 
 const StatusBadge = ({ salesOrder }) => {
   const { label, className } = salesOrder.invoiceNumber
@@ -118,6 +135,8 @@ const SalesOrders = ({ proforma, onConvert }) => {
         onAdd={() => openForm({})}
         searchPlaceholder="Search by sales order, proforma or invoice number, customer, phone, machine or serial number..."
         fetchPage={salesOrderAPI.getAll}
+        fetchStats={salesOrderAPI.getStats}
+        getStatCards={getStatCards}
         refreshKey={refreshKey}
         getNumber={(salesOrder) => salesOrder.salesOrderNumber}
         renderBadges={(salesOrder) => <StatusBadge salesOrder={salesOrder} />}

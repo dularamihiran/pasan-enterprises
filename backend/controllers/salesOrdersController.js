@@ -134,6 +134,45 @@ const getAllSalesOrders = async (req, res) => {
   }
 };
 
+// @desc    Get the summary numbers shown above the sales orders list. Only counts
+//          orders that are not invoiced yet: after that, payments are on the invoice.
+// @route   GET /api/sales-orders/stats
+// @access  Private (requires logged-in user)
+const getSalesOrderStats = async (req, res) => {
+  try {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const open = { invoiceId: { $exists: false } };
+    const [[totals], overdueCount] = await Promise.all([
+      SalesOrder.aggregate([
+        { $match: open },
+        {
+          $group: {
+            _id: null,
+            count: { $sum: 1 },
+            paid: { $sum: '$paidAmount' },
+            balance: { $sum: '$remainingAmount' }
+          }
+        }
+      ]),
+      SalesOrder.countDocuments({ ...open, remainingAmount: { $gt: 0 }, dueDate: { $lt: startOfToday } })
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        openCount: totals?.count || 0,
+        paidAmount: totals?.paid || 0,
+        balanceAmount: totals?.balance || 0,
+        overdueCount
+      }
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to fetch sales order stats');
+  }
+};
+
 // @desc    Edit a sales order that is not invoiced yet. The number, proforma
 //          invoice and creator stay the same.
 // @route   PUT /api/sales-orders/:id
@@ -208,6 +247,7 @@ const addPayment = async (req, res) => {
 module.exports = {
   createSalesOrder,
   getAllSalesOrders,
+  getSalesOrderStats,
   updateSalesOrder,
   addPayment
 };

@@ -204,6 +204,9 @@ export const proformaInvoiceAPI = {
 
   // Get saved proforma invoices with pagination/search: { page, limit, search }
   getAll: (params = {}) => api.get('/proforma-invoices', { params }),
+
+  // Get the numbers for the stat cards
+  getStats: () => api.get('/proforma-invoices/stats'),
 };
 
 // Sales Order API
@@ -213,6 +216,9 @@ export const salesOrderAPI = {
 
   // Get saved sales orders with pagination/search: { page, limit, search }
   getAll: (params = {}) => api.get('/sales-orders', { params }),
+
+  // Get the numbers for the stat cards
+  getStats: () => api.get('/sales-orders/stats'),
 
   // Edit a sales order that is not invoiced yet. data.version must be its __v
   update: (id, data) => api.put(`/sales-orders/${id}`, data),
