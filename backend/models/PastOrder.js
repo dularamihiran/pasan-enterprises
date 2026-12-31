@@ -95,7 +95,7 @@ const orderItemSchema = new mongoose.Schema({
   note: {
     type: String,
     trim: true,
-    maxlength: [1200, 'Note cannot exceed 1200 characters'],
+    maxlength: [5000, 'Note cannot exceed 5000 characters'],
     default: ''
   },
   // Serial numbers of the units sold in this line (optional - machines
@@ -234,7 +234,10 @@ const pastOrderSchema = new mongoose.Schema({
   paymentHistory: [{
     amount: { type: Number, required: true, min: 0 },
     date: { type: Date, default: Date.now },
-    updatedBy: { type: String, default: 'System' }
+    updatedBy: { type: String, default: 'System' },
+    // Not recorded on older payments
+    method: { type: String, enum: ['cash', 'bank transfer', 'cheque'] },
+    chequeNumber: { type: String, trim: true }
   }],
     // Payment method
     paymentMethod: {
@@ -248,6 +251,19 @@ const pastOrderSchema = new mongoose.Schema({
       trim: true,
       sparse: true // Allow null values for non-cheque payments
     },
+  // The sales order (and its proforma invoice) this was converted from, if any
+  salesOrderId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'SalesOrder'
+  },
+  salesOrderNumber: {
+    type: String,
+    trim: true
+  },
+  proformaNumber: {
+    type: String,
+    trim: true
+  },
   orderStatus: {
     type: String,
     enum: ['Completed', 'Processing', 'Cancelled', 'Returned'],
@@ -409,7 +425,9 @@ pastOrderSchema.pre('save', function(next) {
   
   // Keep finalTotal as the original amount (what customer actually paid)
   // This ensures dashboard revenue is accurate (only reduced by approved refunds)
-  this.finalTotal = finalTotalBeforeReturn;
+  // Rounded to cents like the payments, so that a fully paid order never looks
+  // over- or underpaid because of floating point error
+  this.finalTotal = Math.round(finalTotalBeforeReturn * 100) / 100;
   
   // Store current totals in order (for display purposes - shows active order value after returns)
   this.subtotal = currentSubtotal;

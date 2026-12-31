@@ -10,6 +10,7 @@ const SerialNumbers = lazy(() => import('./pages/SerialNumbers'));
 const SellItem = lazy(() => import('./pages/SellItem'));
 const Quotation = lazy(() => import('./pages/Quotation'));
 const ProformaInvoices = lazy(() => import('./pages/ProformaInvoices'));
+const SalesOrders = lazy(() => import('./pages/SalesOrders'));
 const PastOrders = lazy(() => import('./pages/PastOrders'));
 const Refunds = lazy(() => import('./pages/Refunds'));
 const AddInventory = lazy(() => import('./pages/AddInventory'));
@@ -20,6 +21,9 @@ function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
+  // Document being converted on the active page: a proforma invoice on the Sales
+  // Orders page, or a sales order on the Sell Item page
+  const [sourceDocument, setSourceDocument] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true); // Add loading state for initial auth check
   const [currentUser, setCurrentUser] = useState(null);
@@ -80,6 +84,12 @@ function App() {
     checkAuthAndFetchUser();
   }, []);
 
+  // Open a page, optionally auto-filled from a document that is being converted
+  const openPage = (tab, document = null) => {
+    setActiveTab(tab);
+    setSourceDocument(document);
+  };
+
   const renderPage = () => {
     // Suspense wrapper for lazy-loaded components with loading fallback
     const LoadingFallback = (
@@ -104,11 +114,19 @@ function App() {
         case 'serial-numbers':
           return <SerialNumbers />;
         case 'sell-item':
-          return <SellItem />;
+          return <SellItem key={sourceDocument?._id || 'new'} salesOrder={sourceDocument} />;
         case 'quotation':
           return <Quotation />;
         case 'proforma-invoices':
-          return <ProformaInvoices />;
+          return <ProformaInvoices onConvert={(proforma) => openPage('sales-orders', proforma)} />;
+        case 'sales-orders':
+          return (
+            <SalesOrders
+              key={sourceDocument?._id || 'all'}
+              proforma={sourceDocument}
+              onConvert={(salesOrder) => openPage('sell-item', salesOrder)}
+            />
+          );
         case 'past-orders':
           return <PastOrders />;
         case 'refunds':
@@ -225,7 +243,7 @@ function App() {
           setIsCollapsed={setSidebarCollapsed}
           activeTab={activeTab}
           setActiveTab={(tab) => {
-            setActiveTab(tab);
+            openPage(tab);
             setMobileMenuOpen(false); // Close mobile menu when selecting a tab
           }}
         />

@@ -1,17 +1,22 @@
 const Machine = require('../models/Machine');
 const Customer = require('../models/Customer');
 const PastOrder = require('../models/PastOrder');
+const SalesOrder = require('../models/SalesOrder');
 const { findOrCreateCustomer, updateCustomerStats } = require('./customersController');
 const { updateMachineStock } = require('./machinesController');
+const { ConflictError } = require('../utils/errors');
+const { round2, buildPayment } = require('../utils/payments');
+const { getReservedByOthers, getFreeSerials, getSerialsError, releaseSerials } = require('../utils/serialReservations');
 
 // Checks the serial numbers chosen for one sale item against the machine.
 // Returns { serials } (normalized) or { error }.
 // Rules:
 //  - at most one serial per unit sold
-//  - every serial must be in the machine's available serial numbers
+//  - every serial must be in the machine's available serial numbers, and not
+//    reserved by a sales order other than the one being converted
 //  - units sold without a serial must come from stock that has no serial,
 //    so the remaining stock never has fewer units than available serials
-const resolveItemSerials = (machine, item) => {
+const resolveItemSerials = (machine, item, salesOrderId) => {
   const serials = Array.isArray(item.serialNumbers)
     ? item.serialNumbers.map(sn => String(sn).trim().toUpperCase()).filter(Boolean)
     : [];
@@ -27,21 +32,79 @@ const resolveItemSerials = (machine, item) => {
     return { error: `${machine.name}: duplicate serial numbers ${[...new Set(duplicates)].join(', ')}` };
   }
 
-  const notAvailable = serials.filter(sn => !available.includes(sn));
-  if (notAvailable.length > 0) {
-    return { error: `${machine.name}: serial number(s) not available in stock: ${notAvailable.join(', ')}` };
+  const serialsError = getSerialsError(machine, serials, salesOrderId);
+  if (serialsError) {
+    return { error: serialsError };
   }
 
   const unitsWithoutSerials = Math.max(machine.quantity - available.length, 0);
   if (quantity - serials.length > unitsWithoutSerials) {
     const minimum = quantity - unitsWithoutSerials;
+    const freeCount = getFreeSerials(machine, salesOrderId).length;
+    if (minimum > freeCount) {
+      const orderNumbers = [...new Set(getReservedByOthers(machine, salesOrderId).map(r => r.salesOrderNumber))];
+      return { error: `${machine.name}: only ${unitsWithoutSerials + freeCount} of ${machine.quantity} unit(s) in stock can be sold - the others are reserved for sales order ${orderNumbers.join(', ')}` };
+    }
     return { error: `${machine.name}: select at least ${minimum} serial number(s) - only ${unitsWithoutSerials} unit(s) in stock have no serial number` };
   }
 
   return { serials };
 };
 
-// @desc    Process a sale
+// Loads the sales order that is being converted to an invoice, adds the payment
+// received now (if any) and frees its reserved serial numbers for this sale.
+// Saved together with the invoice at the end of the transaction.
+const loadSalesOrderForSale = async ({ salesOrderId, salesOrderVersion, additionalPayment }, user, session) => {
+  const salesOrder = await SalesOrder.findById(salesOrderId).session(session);
+  if (!salesOrder) {
+    throw new Error('Sales order not found');
+  }
+  if (salesOrder.invoiceId) {
+    throw new Error(`Sales order ${salesOrder.salesOrderNumber} is already converted to invoice ${salesOrder.invoiceNumber}`);
+  }
+  if (salesOrderVersion !== salesOrder.__v) {
+    throw new ConflictError(`Sales order ${salesOrder.salesOrderNumber} was changed after you opened it. Open it again from the Sales Orders page.`);
+  }
+  if (additionalPayment) {
+    salesOrder.payments.push(buildPayment(additionalPayment, salesOrder.remainingAmount, user));
+    await salesOrder.validate(); // updates paidAmount and remainingAmount
+  }
+  await releaseSerials(salesOrder._id, session);
+  return salesOrder;
+};
+
+// The sale details of a sales order. Machines, quantities, prices, charges and
+// payments are taken from the saved sales order, never from the request; only
+// the customer details, serial numbers and delivery come from the Sell Item page.
+const buildSaleFromSalesOrder = (salesOrder, body) => {
+  const requestItems = Array.isArray(body.items) ? body.items : [];
+  const lastPayment = salesOrder.payments[salesOrder.payments.length - 1];
+
+  return {
+    ...body,
+    items: salesOrder.items.map((item) => ({
+      machineId: item.machineId,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      vatPercentage: item.vatPercentage,
+      warrantyMonths: item.warrantyMonths,
+      note: item.description,
+      serialNumbers: requestItems.find((i) => String(i.machineId) === String(item.machineId))?.serialNumbers
+    })),
+    extras: salesOrder.extras,
+    discountAmount: salesOrder.discountAmount,
+    paymentType: salesOrder.remainingAmount > 0 ? 'partial' : 'full',
+    paidAmount: salesOrder.paidAmount,
+    paymentPeriodDays: 0, // the due date of the sales order is used instead
+    paymentMethod: lastPayment?.method,
+    chequeNumber: lastPayment?.chequeNumber
+  };
+};
+
+// @desc    Process a sale. With salesOrderId, converts that sales order to an
+//          invoice. It may be partly paid: the balance is then collected on the
+//          invoice. additionalPayment is an optional payment received now:
+//          { amount, paymentMethod, chequeNumber }
 // @route   POST /api/sales
 // @access  Private (requires logged-in user)
 const processSale = async (req, res) => {
@@ -49,6 +112,10 @@ const processSale = async (req, res) => {
   
   try {
     session.startTransaction();
+
+    const salesOrder = req.body.salesOrderId
+      ? await loadSalesOrderForSale(req.body, req.user, session)
+      : null;
     
     const { 
       customerInfo, 
@@ -64,7 +131,7 @@ const processSale = async (req, res) => {
       chequeNumber = '',
       deliveryType = 'immediate',
       deliveryDate = null
-    } = req.body;
+    } = salesOrder ? buildSaleFromSalesOrder(salesOrder, req.body) : req.body;
 
     // Who made the sale: always the logged-in user (never trusted from the request body)
     const processedBy = req.user?.fullName || 'System';
@@ -149,10 +216,22 @@ const processSale = async (req, res) => {
       }
 
       // Validate selected serial numbers (optional)
-      const { serials, error: serialError } = resolveItemSerials(machine, item);
+      const { serials, error: serialError } = resolveItemSerials(machine, item, salesOrder?._id);
       if (serialError) {
         throw new Error(serialError);
       }
+
+      // Converting a sales order: serial numbers must be given for every unit
+      // that can have one
+      if (salesOrder) {
+        const requiredSerials = Math.min(item.quantity, getFreeSerials(machine, salesOrder._id).length);
+        if (serials.length < requiredSerials) {
+          throw new Error(`${machine.name}: select ${requiredSerials} serial number(s)`);
+        }
+      }
+
+      // Direct sales use the inventory price; sales orders the agreed price
+      const unitPrice = salesOrder ? item.unitPrice : machine.price;
 
       // Get per-item VAT percentage (default 18% if not provided)
       const itemVatPercentage = item.vatPercentage !== undefined ? item.vatPercentage : 18;
@@ -160,12 +239,12 @@ const processSale = async (req, res) => {
       // Get warranty months (default 12 if not provided)
       const warrantyMonths = item.warrantyMonths !== undefined ? item.warrantyMonths : 12;
 
-      // The machine.price stored in database already includes VAT
+      // The unit price already includes VAT
       // Calculate VAT amount: VAT = (VAT% / 100) × Total Price
-      const vatAmountPerUnit = (itemVatPercentage / 100) * machine.price;
+      const vatAmountPerUnit = (itemVatPercentage / 100) * unitPrice;
       
       // Calculate base price: Base Price = Total Price - VAT Amount
-      const basePricePerUnit = machine.price - vatAmountPerUnit;
+      const basePricePerUnit = unitPrice - vatAmountPerUnit;
       
       // Calculate item subtotal (base price × quantity, without VAT)
       const itemSubtotal = basePricePerUnit * item.quantity;
@@ -174,7 +253,7 @@ const processSale = async (req, res) => {
       const itemVatAmount = vatAmountPerUnit * item.quantity;
       
       // Calculate total with VAT for this item
-      const itemTotalWithVAT = machine.price * item.quantity;
+      const itemTotalWithVAT = unitPrice * item.quantity;
       
       subtotal += itemSubtotal;
 
@@ -184,7 +263,7 @@ const processSale = async (req, res) => {
         name: machine.name,
         category: machine.category,
         quantity: item.quantity,
-        unitPrice: machine.price, // Store the full price (includes VAT)
+        unitPrice, // Store the full price (includes VAT)
         vatPercentage: itemVatPercentage,
         vatAmount: itemVatAmount,
         warrantyMonths: warrantyMonths,
@@ -249,7 +328,9 @@ const processSale = async (req, res) => {
     const customer = await findOrCreateCustomer(customerInfo);
 
     // Determine payment and order status
-    const remainingAmt = Math.max(0, Math.round(finalTotal - (paidAmount || 0)));
+    // The balance of a sales order is kept to the cent, like its payments
+    const balance = finalTotal - (paidAmount || 0);
+    const remainingAmt = Math.max(0, salesOrder ? round2(balance) : Math.round(balance));
     const calcPaymentStatus = (remainingAmt === 0) ? 'full' : ((paidAmount && paidAmount > 0) ? 'partial' : 'pending');
     const calcOrderStatus = (remainingAmt === 0) ? 'Completed' : 'Processing';
 
@@ -278,13 +359,29 @@ const processSale = async (req, res) => {
       paidAmount,
       remainingAmount: remainingAmt,
       paymentPeriodDays,
-      dueDate: (paymentType === 'partial' && paymentPeriodDays) ? new Date(Date.now() + paymentPeriodDays * 24 * 60 * 60 * 1000) : undefined,
+      dueDate: salesOrder
+        ? (remainingAmt > 0 ? salesOrder.dueDate : undefined)
+        : (paymentType === 'partial' && paymentPeriodDays) ? new Date(Date.now() + paymentPeriodDays * 24 * 60 * 60 * 1000) : undefined,
       paymentStatus: calcPaymentStatus,
       orderStatus: calcOrderStatus, // Set based on payment status
       paymentMethod: paymentMethod,
       chequeNumber: paymentMethod === 'cheque' ? chequeNumber.trim() : undefined,
       // Record initial payment history if any amount paid at creation
-      paymentHistory: (paidAmount && paidAmount > 0) ? [{ amount: Math.round(paidAmount * 100) / 100, updatedBy: processedBy || 'System' }] : [],
+      paymentHistory: salesOrder
+        ? salesOrder.payments.map(({ amount, date, method, chequeNumber, recordedBy }) => ({
+            amount, date, method, chequeNumber, updatedBy: recordedBy
+          }))
+        : (paidAmount && paidAmount > 0)
+          ? [{
+              amount: Math.round(paidAmount * 100) / 100,
+              method: paymentMethod,
+              chequeNumber: paymentMethod === 'cheque' ? chequeNumber.trim() : undefined,
+              updatedBy: processedBy || 'System'
+            }]
+          : [],
+      salesOrderId: salesOrder?._id,
+      salesOrderNumber: salesOrder?.salesOrderNumber,
+      proformaNumber: salesOrder?.proformaNumber,
       notes: notes.trim(),
       processedBy,
       // Delivery / warranty start
@@ -294,6 +391,18 @@ const processSale = async (req, res) => {
     });
 
     await order.save({ session });
+
+    // Mark the sales order as invoiced, so it can't be converted twice, and
+    // record the serial numbers that were actually sold
+    if (salesOrder) {
+      salesOrder.items.forEach((item, index) => {
+        item.serialNumbers = processedItems[index].serialNumbers;
+      });
+      salesOrder.invoiceId = order._id;
+      salesOrder.invoiceNumber = order.orderId;
+      salesOrder.invoicedAt = new Date();
+      await salesOrder.save({ session });
+    }
 
     // Record sold serial numbers against the machines, with the order ID
     const soldAt = new Date();
@@ -390,9 +499,15 @@ const processSale = async (req, res) => {
       });
     }
     
-    res.status(400).json({
+    // Two people changed the same machine or sales order at the same moment
+    const isConflict = error instanceof ConflictError || error.name === 'VersionError' ||
+      error.errorLabels?.includes('TransientTransactionError') || error.hasErrorLabel?.('TransientTransactionError');
+
+    res.status(isConflict ? 409 : 400).json({
       success: false,
-      message: error.message || 'Error processing sale',
+      message: isConflict && !(error instanceof ConflictError)
+        ? 'The stock or sales order was changed by someone else at the same time. Please try again.'
+        : error.message || 'Error processing sale',
       details: 'Check server logs for more information'
     });
   } finally {
@@ -405,7 +520,7 @@ const processSale = async (req, res) => {
 // @access  Public
 const validateSale = async (req, res) => {
   try {
-    const { customerInfo, items, extras = [] } = req.body;
+    const { customerInfo, items, extras = [], salesOrderId } = req.body;
 
     // Validation results
     const validation = {
@@ -454,11 +569,12 @@ const validateSale = async (req, res) => {
           itemCheck.machineName = machine.name;
           itemCheck.unitPrice = machine.price;
           itemCheck.availableStock = machine.quantity;
-          const serialError = resolveItemSerials(machine, item).error;
+          const serialError = resolveItemSerials(machine, item, salesOrderId).error;
 
           if (machine.quantity < item.quantity) {
             itemCheck.isValid = false;
             itemCheck.errors.push(`Insufficient stock. Available: ${machine.quantity}, Requested: ${item.quantity}`);
+            validation.errors.push(`Insufficient stock for ${machine.name}. Available: ${machine.quantity}, Requested: ${item.quantity}`);
             validation.isValid = false;
           } else if (serialError) {
             itemCheck.isValid = false;

@@ -8,6 +8,7 @@ import {
   ExclamationTriangleIcon
 } from '@heroicons/react/24/outline';
 import { machineService } from '../services/machineService';
+import { getMachineStock } from '../utils/salesDocumentItems';
 
 const PAGE_SIZE = 20;
 
@@ -17,9 +18,6 @@ const FILTERS = [
   { value: 'untagged-stock', label: 'Stock without serial numbers' },
   { value: 'no-serials', label: 'Never had serial numbers' }
 ];
-
-const sortSerials = (list) =>
-  [...list].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
 const formatDate = (value) => {
   if (!value) return '-';
@@ -76,7 +74,8 @@ const SerialNumbers = () => {
         list.forEach(m => {
           const hit =
             (m.availableSerialNumbers || []).some(sn => sn.includes(term)) ||
-            (m.soldSerialNumbers || []).some(s => s.serialNumber?.includes(term));
+            (m.soldSerialNumbers || []).some(s => s.serialNumber?.includes(term)) ||
+            (m.reservedSerialNumbers || []).some(r => r.salesOrderNumber?.includes(term));
           if (hit) toExpand[m._id] = true;
         });
         setExpanded(toExpand);
@@ -106,7 +105,7 @@ const SerialNumbers = () => {
             Serial Numbers
           </h1>
           <p className="text-slate-600 mt-2 text-sm sm:text-base">
-            Available and sold serial numbers for every machine
+            Available, reserved and sold serial numbers for every machine
           </p>
         </div>
         <button
@@ -122,7 +121,7 @@ const SerialNumbers = () => {
 
       {/* Stock-wide totals */}
       {summary && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 mb-6">
           <SummaryCard
             label="Machines with serial no."
             value={`${summary.machinesWithSerials} / ${summary.machines}`}
@@ -132,6 +131,11 @@ const SerialNumbers = () => {
             label="Available serial no."
             value={summary.availableSerials}
             className="bg-green-50 border-green-200 text-green-800"
+          />
+          <SummaryCard
+            label="Reserved serial no."
+            value={summary.reservedSerials}
+            className="bg-violet-50 border-violet-200 text-violet-800"
           />
           <SummaryCard
             label="Sold serial no."
@@ -155,7 +159,7 @@ const SerialNumbers = () => {
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search by item ID, machine name, or serial number (e.g., K1-PEIA-003)"
+              placeholder="Search by item ID, machine name, serial number or sales order (e.g., K1-PEIA-003)"
               className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white/50"
             />
           </div>
@@ -190,11 +194,12 @@ const SerialNumbers = () => {
         )}
 
         {machines.map(machine => {
-          const available = sortSerials(machine.availableSerialNumbers || []);
+          const { availableSerialNumbers: available, reservedCount } = getMachineStock(machine);
+          const reserved = machine.reservedSerialNumbers || [];
           const sold = [...(machine.soldSerialNumbers || [])].sort(
             (a, b) => new Date(b.soldAt || 0) - new Date(a.soldAt || 0)
           );
-          const withoutSerials = Math.max((machine.quantity || 0) - available.length, 0);
+          const withoutSerials = Math.max((machine.quantity || 0) - (machine.availableSerialNumbers || []).length, 0);
           const isOpen = Boolean(expanded[machine._id]);
 
           return (
@@ -219,6 +224,9 @@ const SerialNumbers = () => {
                 <div className="flex flex-wrap gap-2 text-xs pl-7 md:pl-0">
                   <span className="px-2 py-1 rounded-full bg-slate-100 text-slate-700">Stock: {machine.quantity}</span>
                   <span className="px-2 py-1 rounded-full bg-green-100 text-green-700">Available: {available.length}</span>
+                  {reservedCount > 0 && (
+                    <span className="px-2 py-1 rounded-full bg-violet-100 text-violet-700">Reserved: {reservedCount}</span>
+                  )}
                   <span className="px-2 py-1 rounded-full bg-blue-100 text-blue-700">Sold: {sold.length}</span>
                   {withoutSerials > 0 && (
                     <span className="px-2 py-1 rounded-full bg-amber-100 text-amber-700">Without serial: {withoutSerials}</span>
@@ -251,6 +259,25 @@ const SerialNumbers = () => {
                           </span>
                         ))}
                       </div>
+                    )}
+                    {reserved.length > 0 && (
+                      <>
+                        <h4 className="text-sm font-semibold text-slate-700 mt-4 mb-2 flex items-center">
+                          <TagIcon className="w-4 h-4 mr-1.5 text-violet-600" />
+                          Reserved for sales orders ({reserved.length})
+                        </h4>
+                        <ul className="max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg text-xs divide-y divide-slate-100">
+                          {reserved.map(r => (
+                            <li
+                              key={r.serialNumber}
+                              className={`px-3 py-2 flex justify-between gap-3 ${isMatch(r.serialNumber) || isMatch(r.salesOrderNumber) ? 'bg-yellow-50' : ''}`}
+                            >
+                              <span className="font-mono text-slate-800">{r.serialNumber}</span>
+                              <span className="text-slate-700">{r.salesOrderNumber}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
                     )}
                     {withoutSerials > 0 && (
                       <p className="text-xs text-amber-700 mt-2">

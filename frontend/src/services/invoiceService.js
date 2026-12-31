@@ -1,4 +1,5 @@
 import jsPDF from 'jspdf';
+import { formatPaymentMethod } from '../constants/payments';
 
 // Function to convert number to words
 const numberToWords = (num) => {
@@ -195,8 +196,10 @@ export const generateInvoice = async (saleData, orderData) => {
     if (saleData.customerInfo.phone) {
       doc.text(`Phone: ${saleData.customerInfo.phone}`, 15, yPosition);
     }
+    if (saleData.salesOrderNumber) {
+      doc.text(`Sales Order No: ${saleData.salesOrderNumber}`, pageWidth - 15, yPosition, { align: 'right' });
+    }
     yPosition += 6;
-    
     
     // Add customer address below buyer name if address exists
     if (saleData.customerInfo.address && saleData.customerInfo.address.trim()) {
@@ -207,6 +210,10 @@ export const generateInvoice = async (saleData, orderData) => {
       yPosition += 6;
     }
     
+    // On its own line, so that a long address can't run into it
+    if (saleData.proformaNumber) {
+      doc.text(`Proforma Invoice No: ${saleData.proformaNumber}`, pageWidth - 15, yPosition, { align: 'right' });
+    }
     yPosition += 6;
     
     doc.text(`Date: ${invoiceDate}`, 15, yPosition);
@@ -513,11 +520,25 @@ export const generateInvoice = async (saleData, orderData) => {
       paymentMethodLabel = 'Cash';
     }
 
-    checkNewPage(10);
-    doc.text(`Payment Method: ${paymentMethodLabel}`, 15, yPosition);
-    yPosition += 6;
+    if (saleData.payments?.length > 0) {
+      // Converted from a sales order: list every payment
+      checkNewPage(12);
+      doc.text('Payments Received:', 15, yPosition);
+      yPosition += 6;
+      saleData.payments.forEach((payment) => {
+        checkNewPage(6);
+        const date = new Date(payment.date).toLocaleDateString('en-GB');
+        doc.text(`${date} - ${formatPaymentMethod(payment.method, payment.chequeNumber)}`, 20, yPosition);
+        doc.text(`Rs. ${formatNumberWithCommas(payment.amount)}`, pageWidth - 15, yPosition, { align: 'right' });
+        yPosition += 6;
+      });
+    } else if (!saleData.payments) { // a sales order without payments has no method to show
+      checkNewPage(10);
+      doc.text(`Payment Method: ${paymentMethodLabel}`, 15, yPosition);
+      yPosition += 6;
+    }
 
-    if (paymentMethodLabel === 'Cheque') {
+    if (!saleData.payments && paymentMethodLabel === 'Cheque') {
       const chequeNumber = (saleData.chequeNumber || saleData.checkNumber || '').toString().trim();
       if (chequeNumber) {
         doc.text(`Cheque Number: ${chequeNumber}`, 15, yPosition);

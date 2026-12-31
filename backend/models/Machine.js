@@ -59,6 +59,17 @@ const machineSchema = new mongoose.Schema({
     type: [{ type: String, trim: true, uppercase: true }],
     default: []
   },
+  // Available serial numbers promised to a sales order (they also stay in
+  // availableSerialNumbers until the order is invoiced)
+  reservedSerialNumbers: {
+    type: [{
+      _id: false,
+      serialNumber: { type: String, required: true, trim: true, uppercase: true },
+      salesOrderId: { type: mongoose.Schema.Types.ObjectId, ref: 'SalesOrder', required: true },
+      salesOrderNumber: { type: String, trim: true }
+    }],
+    default: []
+  },
   // Serial numbers of units that have been sold
   soldSerialNumbers: {
     type: [{
@@ -81,6 +92,7 @@ machineSchema.index({ name: 'text', description: 'text' });
 // uniqueness is enforced in the controller instead)
 machineSchema.index({ availableSerialNumbers: 1 });
 machineSchema.index({ 'soldSerialNumbers.serialNumber': 1 });
+machineSchema.index({ 'reservedSerialNumbers.salesOrderId': 1 });
 
 // Virtual for stock status
 machineSchema.virtual('stockStatus').get(function() {

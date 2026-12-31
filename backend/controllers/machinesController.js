@@ -442,7 +442,8 @@ const addSerialNumbers = async (req, res) => {
 // @desc    Serial number inventory: machines with their available and sold
 //          serial numbers, plus stock-wide totals
 // @route   GET /api/machines/serial-inventory
-// @query   search  - matches item ID, name, or any serial number (available or sold)
+// @query   search  - matches item ID, name, any serial number (available or sold),
+//                    or the sales order that reserved one
 //          filter  - all | with-serials | untagged-stock | no-serials
 //          page, limit
 // @access  Public
@@ -455,6 +456,7 @@ const getSerialInventory = async (req, res) => {
 
     const availableCount = { $size: { $ifNull: ['$availableSerialNumbers', []] } };
     const soldCount = { $size: { $ifNull: ['$soldSerialNumbers', []] } };
+    const reservedCount = { $size: { $ifNull: ['$reservedSerialNumbers', []] } };
 
     const conditions = [];
 
@@ -465,7 +467,8 @@ const getSerialInventory = async (req, res) => {
           { itemId: pattern },
           { name: pattern },
           { availableSerialNumbers: pattern },
-          { 'soldSerialNumbers.serialNumber': pattern }
+          { 'soldSerialNumbers.serialNumber': pattern },
+          { 'reservedSerialNumbers.salesOrderNumber': pattern }
         ]
       });
     }
@@ -489,7 +492,7 @@ const getSerialInventory = async (req, res) => {
 
     const [machines, total, totals] = await Promise.all([
       Machine.find(query)
-        .select('itemId name category quantity availableSerialNumbers soldSerialNumbers')
+        .select('itemId name category quantity availableSerialNumbers reservedSerialNumbers soldSerialNumbers')
         .sort({ itemId: 1 })
         .skip((page - 1) * limit)
         .limit(limit),
@@ -502,7 +505,9 @@ const getSerialInventory = async (req, res) => {
             machinesWithSerials: {
               $sum: { $cond: [{ $gt: [{ $add: [availableCount, soldCount] }, 0] }, 1, 0] }
             },
-            availableSerials: { $sum: availableCount },
+            // Reserved serial numbers are counted separately
+            availableSerials: { $sum: { $subtract: [availableCount, reservedCount] } },
+            reservedSerials: { $sum: reservedCount },
             soldSerials: { $sum: soldCount },
             unitsWithoutSerials: {
               $sum: { $max: [{ $subtract: [{ $ifNull: ['$quantity', 0] }, availableCount] }, 0] }
@@ -520,7 +525,7 @@ const getSerialInventory = async (req, res) => {
       pages: Math.max(Math.ceil(total / limit), 1),
       summary: totals[0]
         ? { ...totals[0], _id: undefined }
-        : { machines: 0, machinesWithSerials: 0, availableSerials: 0, soldSerials: 0, unitsWithoutSerials: 0 },
+        : { machines: 0, machinesWithSerials: 0, availableSerials: 0, reservedSerials: 0, soldSerials: 0, unitsWithoutSerials: 0 },
       data: machines
     });
   } catch (error) {

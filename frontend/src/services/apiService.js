@@ -161,7 +161,7 @@ export const pastOrdersAPI = {
   
   // Update/Edit order
   update: (orderId, data) => api.put(`/past-orders/${orderId}`, data),
-  // Update payment for an order
+  // Add a payment to an order. data: { newPaidAmount, paymentMethod, chequeNumber }
   updatePayment: (orderId, data) => api.patch(`/past-orders/${orderId}/payment`, data),
   // Set/clear delivery date (warranty start). data: { deliveryDate: 'YYYY-MM-DD' | null }
   updateDelivery: (orderId, data) => api.patch(`/past-orders/${orderId}/delivery`, data),
@@ -204,6 +204,21 @@ export const proformaInvoiceAPI = {
 
   // Get saved proforma invoices with pagination/search: { page, limit, search }
   getAll: (params = {}) => api.get('/proforma-invoices', { params }),
+};
+
+// Sales Order API
+export const salesOrderAPI = {
+  // Save a new sales order; with proformaInvoiceId it converts that proforma invoice
+  create: (data) => api.post('/sales-orders', data),
+
+  // Get saved sales orders with pagination/search: { page, limit, search }
+  getAll: (params = {}) => api.get('/sales-orders', { params }),
+
+  // Edit a sales order that is not invoiced yet. data.version must be its __v
+  update: (id, data) => api.put(`/sales-orders/${id}`, data),
+
+  // Record a payment. data: { amount, paymentMethod, chequeNumber }
+  addPayment: (id, data) => api.post(`/sales-orders/${id}/payments`, data),
 };
 
 // User API

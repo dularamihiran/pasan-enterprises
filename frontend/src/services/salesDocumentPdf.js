@@ -5,6 +5,7 @@ import {
   normalizePdfDescriptionText,
   loadImageAsBase64
 } from '../utils/pdfHelpers';
+import { formatPaymentMethod } from '../constants/payments';
 
 const MARGIN = 15;
 const CONTENT_TOP = 55; // first line below the letterhead
@@ -18,9 +19,12 @@ const formatDate = (value) => {
 const cleanText = (text) =>
   normalizePdfDescriptionText(text).replace(/≥/g, '>=').replace(/≤/g, '<=');
 
-// Builds the PDF from a saved proforma invoice, exactly as returned by the API.
-// PDFs are never stored, so first download and later re-downloads are identical.
-export const buildProformaInvoicePDF = (proforma, logo) => {
+// Builds the PDF of a saved proforma invoice or sales order, exactly as returned
+// by the API. PDFs are never stored: they are generated again on every download.
+//  - title:    e.g. "PROFORMA INVOICE"
+//  - details:  lines for the top right corner (number, date, ...)
+//  - payments: true to include the payment records and balance (sales orders)
+const buildSalesDocumentPDF = (record, { title, details, payments = false }, logo) => {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageWidth = doc.internal.pageSize.width;
   const pageHeight = doc.internal.pageSize.height;
@@ -69,14 +73,13 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
 
   // ---- Title and details ----
   setFont('bold', 18);
-  doc.text('PROFORMA INVOICE', pageWidth / 2, y, { align: 'center' });
+  doc.text(title, pageWidth / 2, y, { align: 'center' });
   y += 12;
 
   setFont('normal', 10);
-  doc.text(`Proforma Invoice No: ${proforma.proformaNumber}`, rightEdge, y, { align: 'right' });
-  doc.text(`Date: ${formatDate(proforma.createdAt)}`, rightEdge, y + 6, { align: 'right' });
+  details.forEach((text, index) => doc.text(text, rightEdge, y + index * 6, { align: 'right' }));
 
-  const customer = proforma.customerInfo;
+  const customer = record.customerInfo;
   const customerLines = [
     `To: ${customer.name}`,
     customer.address && `Address: ${customer.address}`,
@@ -92,7 +95,7 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
       y += 5.5;
     });
   });
-  y = Math.max(y, detailsTop + 12) + 4;
+  y = Math.max(y, detailsTop + details.length * 6) + 4;
 
   // ---- Items table ----
   const columns = [
@@ -134,7 +137,7 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
   ensureSpace(35);
   drawTableHeader();
 
-  proforma.items.forEach((item, index) => {
+  record.items.forEach((item, index) => {
     const itemColumn = columns[1];
 
     // Everything in the item cell as a flat list of printable lines, so a long
@@ -194,12 +197,12 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
   y += 8;
 
   // ---- Extra charges ----
-  if (proforma.extras?.length > 0) {
+  if (record.extras?.length > 0) {
     ensureSpace(16);
     setFont('bold', 10);
     doc.text('EXTRA CHARGES:', MARGIN, y);
     y += 6;
-    proforma.extras.forEach((extra) => {
+    record.extras.forEach((extra) => {
       setFont('normal', 9);
       const lines = doc.splitTextToSize(`• ${cleanText(extra.description)}`, contentWidth - 45);
       ensureSpace(lines.length * 5);
@@ -214,13 +217,13 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
 
   // ---- Summary ----
   const summaryRows = [
-    ['Subtotal (excluding VAT):', proforma.subtotal, ''],
-    proforma.vatAmount > 0 && ['VAT:', proforma.vatAmount, ''],
-    proforma.discountAmount > 0 && ['Discount:', proforma.discountAmount, '-'],
-    proforma.extrasTotal > 0 && ['Extra Charges:', proforma.extrasTotal, '']
+    ['Subtotal (excluding VAT):', record.subtotal, ''],
+    record.vatAmount > 0 && ['VAT:', record.vatAmount, ''],
+    record.discountAmount > 0 && ['Discount:', record.discountAmount, '-'],
+    record.extrasTotal > 0 && ['Extra Charges:', record.extrasTotal, '']
   ].filter(Boolean);
 
-  const words = `SAY TOTAL: ${numberToWords(Math.floor(proforma.finalTotal))}`;
+  const words = `SAY TOTAL: ${numberToWords(Math.floor(record.finalTotal))}`;
   setFont('normal', 10);
   const wordLines = doc.splitTextToSize(words, contentWidth);
 
@@ -237,7 +240,7 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
   y += 5;
   setFont('bold', 13);
   doc.text('TOTAL AMOUNT:', MARGIN, y);
-  doc.text(`Rs. ${formatNumberWithCommas(proforma.finalTotal)}`, rightEdge, y, { align: 'right' });
+  doc.text(`Rs. ${formatNumberWithCommas(record.finalTotal)}`, rightEdge, y, { align: 'right' });
   y += 8;
   setFont('normal', 10);
   wordLines.forEach((line) => {
@@ -246,40 +249,109 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
   });
   y += 6;
 
+  // ---- Payment records ----
+  if (payments) {
+    const paymentColumns = [
+      { title: 'NO.', width: 12 },
+      { title: 'DATE', width: 38 },
+      { title: 'PAYMENT METHOD', width: contentWidth - 95 },
+      { title: 'AMOUNT (LKR)', width: 45 }
+    ];
+    const rowHeight = 7;
+    const drawPaymentRow = (cells, style) => {
+      setFont(style, 9);
+      doc.setLineWidth(0.2);
+      let x = MARGIN;
+      paymentColumns.forEach((column, index) => {
+        const isAmount = index === paymentColumns.length - 1;
+        doc.rect(x, y, column.width, rowHeight);
+        doc.text(cells[index], isAmount ? x + column.width - 2 : x + 2, y + 4.8, { align: isAmount ? 'right' : 'left' });
+        x += column.width;
+      });
+      y += rowHeight;
+    };
+
+    ensureSpace(30);
+    setFont('bold', 11);
+    doc.text('PAYMENT RECORDS:', MARGIN, y);
+    y += 4;
+    if (record.payments.length === 0) {
+      setFont('normal', 9);
+      doc.text('No payments received yet.', MARGIN, y + 3);
+      y += 6;
+    } else {
+      const header = paymentColumns.map((column) => column.title);
+      drawPaymentRow(header, 'bold');
+      record.payments.forEach((payment, index) => {
+        if (y + rowHeight > bottomLimit) {
+          newPage();
+          drawPaymentRow(header, 'bold');
+        }
+        setFont('normal', 9);
+        const [method] = doc.splitTextToSize(
+          cleanText(formatPaymentMethod(payment.method, payment.chequeNumber)),
+          paymentColumns[2].width - 4
+        );
+        drawPaymentRow([String(index + 1), formatDate(payment.date), method, formatNumberWithCommas(payment.amount)], 'normal');
+      });
+    }
+    y += 7;
+
+    ensureSpace(18);
+    setFont('normal', 10);
+    doc.text('Total Paid:', MARGIN, y);
+    doc.text(`Rs. ${formatNumberWithCommas(record.paidAmount)}`, rightEdge, y, { align: 'right' });
+    y += 6;
+    setFont('bold', 11);
+    const dueText = record.remainingAmount > 0 && record.dueDate ? ` (due by ${formatDate(record.dueDate)})` : '';
+    doc.text(`Balance to be Paid${dueText}:`, MARGIN, y);
+    doc.text(`Rs. ${formatNumberWithCommas(record.remainingAmount)}`, rightEdge, y, { align: 'right' });
+    y += 9;
+  }
+
   // ---- Terms and conditions (one term per line) ----
-  const terms = proforma.termsAndConditions
+  const terms = (record.termsAndConditions || '')
     .split('\n')
     .map((term) => cleanText(term).trim())
     .filter(Boolean);
 
-  ensureSpace(20);
-  setFont('bold', 11);
-  doc.text('TERMS & CONDITIONS:', MARGIN, y);
-  y += 6;
-  terms.forEach((term, index) => {
-    setFont('normal', 9);
-    const lines = doc.splitTextToSize(term, contentWidth - 8);
-    // Keep a term on one page, unless it is too long to ever fit
-    ensureSpace(Math.min(lines.length * 4.3, 60));
-    doc.text(`${index + 1}.`, MARGIN, y);
-    lines.forEach((line) => {
-      ensureSpace(4.3);
+  if (terms.length > 0) {
+    ensureSpace(20);
+    setFont('bold', 11);
+    doc.text('TERMS & CONDITIONS:', MARGIN, y);
+    y += 6;
+    terms.forEach((term, index) => {
       setFont('normal', 9);
-      doc.text(line, MARGIN + 7, y);
-      y += 4.3;
+      const lines = doc.splitTextToSize(term, contentWidth - 8);
+      // Keep a term on one page, unless it is too long to ever fit
+      ensureSpace(Math.min(lines.length * 4.3, 60));
+      doc.text(`${index + 1}.`, MARGIN, y);
+      lines.forEach((line) => {
+        ensureSpace(4.3);
+        setFont('normal', 9);
+        doc.text(line, MARGIN + 7, y);
+        y += 4.3;
+      });
+      y += 1.7;
     });
-    y += 1.7;
-  });
-  y += 6;
+    y += 6;
+  }
 
   // ---- Closing ----
-  ensureSpace(32);
-  setFont('normal', 10);
-  ['Thank You.', 'Yours Faithfully,', 'P.E.INDUSTRIAL AUTOMATION (PVT).LTD', '', 'Approved', 'Pradeep Jayawardana', 'Director']
-    .forEach((line) => {
-      if (line) doc.text(line, MARGIN, y);
-      y += 5;
-    });
+  const thanks = ['Thank You.', 'Yours Faithfully,', 'P.E.INDUSTRIAL AUTOMATION (PVT).LTD'];
+  const approval = ['Approved', 'Pradeep Jayawardana', 'Director'];
+  if (payments) {
+    // Side by side, so that a typical sales order fits on one page
+    ensureSpace(12);
+    setFont('normal', 10);
+    thanks.forEach((line, index) => doc.text(line, MARGIN, y + index * 5));
+    approval.forEach((line, index) => doc.text(line, rightEdge, y + index * 5, { align: 'right' }));
+  } else {
+    ensureSpace(32);
+    setFont('normal', 10);
+    thanks.forEach((line, index) => doc.text(line, MARGIN, y + index * 5));
+    approval.forEach((line, index) => doc.text(line, MARGIN, y + 20 + index * 5));
+  }
 
   // ---- Footer ----
   const totalPages = doc.internal.getNumberOfPages();
@@ -293,7 +365,7 @@ export const buildProformaInvoicePDF = (proforma, logo) => {
   return doc;
 };
 
-export const downloadProformaInvoicePDF = async (proforma) => {
+const downloadPDF = async (record, options, filename) => {
   try {
     let logo = null;
     try {
@@ -302,11 +374,30 @@ export const downloadProformaInvoicePDF = async (proforma) => {
       console.warn('Could not load logo:', error);
     }
 
-    const filename = `Proforma_Invoice_${proforma.proformaNumber}.pdf`;
-    buildProformaInvoicePDF(proforma, logo).save(filename);
+    buildSalesDocumentPDF(record, options, logo).save(filename);
     return { success: true, filename };
   } catch (error) {
-    console.error('Error generating proforma invoice PDF:', error);
+    console.error('Error generating PDF:', error);
     return { success: false, message: 'Failed to generate the PDF' };
   }
 };
+
+export const downloadProformaInvoicePDF = (proforma) => downloadPDF(proforma, {
+  title: 'PROFORMA INVOICE',
+  details: [
+    `Proforma Invoice No: ${proforma.proformaNumber}`,
+    `Date: ${formatDate(proforma.createdAt)}`
+  ]
+}, `Proforma_Invoice_${proforma.proformaNumber}.pdf`);
+
+export const downloadSalesOrderPDF = (salesOrder) => downloadPDF(salesOrder, {
+  title: 'SALES ORDER',
+  details: [
+    `Sales Order No: ${salesOrder.salesOrderNumber}`,
+    `Date: ${formatDate(salesOrder.createdAt)}`,
+    salesOrder.proformaNumber && `Proforma Invoice No: ${salesOrder.proformaNumber}`,
+    salesOrder.expectedDeliveryDate && `Expected Delivery: ${formatDate(salesOrder.expectedDeliveryDate)}`,
+    salesOrder.invoiceNumber && `Invoice No: ${salesOrder.invoiceNumber}`
+  ].filter(Boolean),
+  payments: true
+}, `Sales_Order_${salesOrder.salesOrderNumber}.pdf`);

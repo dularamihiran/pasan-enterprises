@@ -18,7 +18,9 @@ import {
 import { pastOrdersAPI, handleApiError } from '../services/apiService';
 import { generateInvoice } from '../services/invoiceService';
 import DeliveryDateEditor from '../components/DeliveryDateEditor';
+import PaymentMethodFields from '../components/PaymentMethodFields';
 import { getWarrantyStartDate, isDeliveryPending } from '../utils/delivery';
+import { formatPaymentMethod } from '../constants/payments';
 import * as ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 
@@ -337,6 +339,7 @@ const PastOrders = () => {
   const [paymentInputAmount, setPaymentInputAmount] = useState('');
   const [paymentProcessing, setPaymentProcessing] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [paymentInputMethod, setPaymentInputMethod] = useState({ paymentMethod: 'cash', chequeNumber: '' });
   const [exporting, setExporting] = useState(false);
   
   // Server-side pagination state
@@ -553,6 +556,7 @@ const PastOrders = () => {
   const openPaymentModal = (order) => {
     setPaymentModalOrder(order);
     setPaymentInputAmount('');
+    setPaymentInputMethod({ paymentMethod: 'cash', chequeNumber: '' });
     setPaymentError('');
     setShowPaymentModal(true);
   };
@@ -582,11 +586,15 @@ const PastOrders = () => {
       setPaymentError(`Payment cannot exceed remaining amount (${formatCurrency(remaining)})`);
       return;
     }
+    if (paymentInputMethod.paymentMethod === 'cheque' && !paymentInputMethod.chequeNumber.trim()) {
+      setPaymentError('Please enter the cheque number');
+      return;
+    }
 
     try {
       setPaymentProcessing(true);
       setPaymentError('');
-      const resp = await pastOrdersAPI.updatePayment(order._id, { newPaidAmount });
+      const resp = await pastOrdersAPI.updatePayment(order._id, { newPaidAmount, ...paymentInputMethod });
       if (resp.data && resp.data.success) {
         // Refresh order details and list
         if (selectedOrder && selectedOrder._id === order._id) {
@@ -636,6 +644,12 @@ const PastOrders = () => {
         paymentType: order.paymentType || (order.paymentStatus === 'Paid' || order.paymentStatus === 'full' ? 'full' : 'partial'),
         paidAmount: order.paidAmount || 0,
         remainingAmount: order.remainingAmount || 0,
+        paymentMethod: order.paymentMethod,
+        chequeNumber: order.chequeNumber,
+        // Sales order details, for orders converted from one
+        payments: order.salesOrderNumber ? order.paymentHistory : undefined,
+        salesOrderNumber: order.salesOrderNumber,
+        proformaNumber: order.proformaNumber,
         // Delivery / warranty start (for warranty wording on the invoice)
         deliveryType: order.deliveryType,
         deliveryDate: order.deliveryDate
@@ -1296,7 +1310,7 @@ const PastOrders = () => {
                         >
                           <ArrowDownTrayIcon className="w-4 h-4" />
                         </button>
-                        {(order.paymentStatus === 'Partial' || order.paymentStatus === 'Pending') && (
+                        {['partial', 'pending'].includes(order.paymentStatus?.toLowerCase()) && (
                           <button
                             onClick={() => openPaymentModal(order)}
                             className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-all duration-200"
@@ -2062,6 +2076,15 @@ const PastOrders = () => {
                         {selectedOrder.paymentStatus}
                       </p>
                     </div>
+                    {selectedOrder.salesOrderNumber && (
+                      <div>
+                        <p className="text-sm text-slate-500">Sales Order</p>
+                        <p className="font-medium">
+                          {selectedOrder.salesOrderNumber}
+                          {selectedOrder.proformaNumber && ` (Proforma ${selectedOrder.proformaNumber})`}
+                        </p>
+                      </div>
+                    )}
                     <div>
                       <p className="text-sm text-slate-500">Payment Type</p>
                       <p className="font-medium">{selectedOrder.paymentType || 'full'}</p>
@@ -2125,6 +2148,9 @@ const PastOrders = () => {
                         {selectedOrder.paymentHistory.map((payment, idx) => (
                           <div key={idx} className="flex justify-between text-sm bg-white p-2 rounded">
                             <span className="text-slate-600">{formatDateTime(payment.date)}</span>
+                            {payment.method && (
+                              <span className="text-slate-600">{formatPaymentMethod(payment.method, payment.chequeNumber)}</span>
+                            )}
                             <span className="font-medium text-green-600">{formatCurrency(payment.amount)}</span>
                             <span className="text-slate-500 text-xs">by {payment.updatedBy}</span>
                           </div>
@@ -2303,9 +2329,12 @@ const PastOrders = () => {
             </div>
 
             <div className="mb-4">
-              <label className="block text-sm font-medium text-slate-700 mb-2">Payment Amount</label>
-              <input type="number" min="0" step="1" value={paymentInputAmount} onChange={(e) => setPaymentInputAmount(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
-              {paymentError && <div className="mt-2 text-sm text-red-600">{paymentError}</div>}
+              <label htmlFor="past-order-payment-amount" className="block text-sm font-medium text-slate-700 mb-2">Payment Amount</label>
+              <input id="past-order-payment-amount" type="number" min="0" step="0.01" value={paymentInputAmount} onChange={(e) => setPaymentInputAmount(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+            <div className="mb-4 space-y-4">
+              <PaymentMethodFields idPrefix="past-order-payment" value={paymentInputMethod} onChange={setPaymentInputMethod} />
+              {paymentError && <div role="alert" className="text-sm text-red-600">{paymentError}</div>}
             </div>
 
             <div className="flex gap-3">

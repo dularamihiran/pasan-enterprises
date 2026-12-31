@@ -1,6 +1,11 @@
+const mongoose = require('mongoose');
 const PastOrder = require('../models/PastOrder');
 const Machine = require('../models/Machine');
 const Refund = require('../models/Refund');
+const SalesOrder = require('../models/SalesOrder');
+const { BadRequestError } = require('../utils/errors');
+const { round2, buildPayment } = require('../utils/payments');
+const { sendError } = require('../utils/salesDocuments');
 
 // @desc    Get all past orders
 // @route   GET /api/past-orders
@@ -1012,55 +1017,50 @@ const getMachineSalesStats = async (req, res) => {
   }
 };
 
-// @desc    Update payment for an order (add payment towards partial)
+// @desc    Add a payment towards an order. If the order came from a sales
+//          order, the payment is recorded there too, so that its payment
+//          records and PDF stay complete.
 // @route   PATCH /api/past-orders/:id/payment
+// @body    { newPaidAmount, paymentMethod, chequeNumber? }
+//          newPaidAmount: the amount to add to paidAmount
 // @access  Private (requires logged-in user)
 const updatePayment = async (req, res) => {
   try {
-    const orderId = req.params.id;
-    const { newPaidAmount } = req.body; // amount to add to paidAmount
+    const { newPaidAmount, paymentMethod, chequeNumber } = req.body || {};
 
-    if (newPaidAmount === undefined || newPaidAmount <= 0) {
-      return res.status(400).json({ success: false, message: 'newPaidAmount must be provided and > 0' });
-    }
+    await mongoose.connection.transaction(async (session) => {
+      const order = await PastOrder.findById(req.params.id).session(session);
+      if (!order) throw new BadRequestError('Order not found');
 
-    const order = await PastOrder.findById(orderId);
-    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+      const currentPaid = Number(order.paidAmount || 0);
+      const total = Number(order.finalTotal || order.total || 0);
+      const payment = buildPayment(
+        { amount: newPaidAmount, paymentMethod, chequeNumber },
+        Math.max(0, total - currentPaid), // prevents overpayment
+        req.user
+      );
 
-    // Update paid amount and remaining
-    const currentPaid = Number(order.paidAmount || 0);
-    const total = Number(order.finalTotal || order.total || 0);
-    const added = Number(newPaidAmount);
+      order.paidAmount = round2(currentPaid + payment.amount);
+      order.remainingAmount = round2(Math.max(0, total - order.paidAmount));
+      const { recordedBy, ...paymentDetails } = payment;
+      order.paymentHistory.push({ ...paymentDetails, updatedBy: recordedBy });
 
-    // Prevent overpayment
-    if (added > Math.max(0, total - currentPaid)) {
-      return res.status(400).json({ success: false, message: 'Payment exceeds remaining amount' });
-    }
+      const isPaid = order.remainingAmount === 0;
+      order.paymentStatus = isPaid ? 'full' : 'partial';
+      order.orderStatus = isPaid ? 'Completed' : 'Processing';
+      if (isPaid) order.dueDate = undefined;
+      await order.save({ session });
 
-    const updatedPaid = Math.round((currentPaid + added) * 100) / 100;
-    const updatedRemaining = Math.round(Math.max(0, total - updatedPaid) * 100) / 100;
+      if (order.salesOrderId) {
+        const salesOrder = await SalesOrder.findById(order.salesOrderId).session(session);
+        if (salesOrder) {
+          salesOrder.payments.push(payment);
+          await salesOrder.save({ session });
+        }
+      }
+    });
 
-    order.paidAmount = updatedPaid;
-    order.remainingAmount = updatedRemaining;
-
-    // Append to payment history
-    order.paymentHistory = order.paymentHistory || [];
-    order.paymentHistory.push({ amount: Math.round(added * 100) / 100, updatedBy: req.user?.fullName || 'System' });
-
-    // Update paymentStatus
-    order.paymentStatus = (updatedRemaining === 0) ? 'full' : 'partial';
-
-    // Update orderStatus based on payment
-    order.orderStatus = (updatedRemaining === 0) ? 'Completed' : 'Processing';
-
-    // If fully paid, clear dueDate
-    if (updatedRemaining === 0) {
-      order.dueDate = undefined;
-    }
-
-    await order.save();
-
-    const populatedOrder = await PastOrder.findById(orderId).populate('customerId', 'name phone email');
+    const populatedOrder = await PastOrder.findById(req.params.id).populate('customerId', 'name phone email');
 
     res.json({
       success: true,
@@ -1068,8 +1068,7 @@ const updatePayment = async (req, res) => {
       data: { order: populatedOrder }
     });
   } catch (error) {
-    console.error('Error updating payment:', error);
-    res.status(500).json({ success: false, message: 'Server Error', error: error.message });
+    sendError(res, error, 'Failed to record payment');
   }
 };
 

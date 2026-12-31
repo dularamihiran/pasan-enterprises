@@ -13,8 +13,22 @@ import {
 import { machineAPI, salesAPI, customerAPI, handleApiError } from '../services/apiService';
 import { generateInvoice } from '../services/invoiceService';
 import { dateInputToISO, toDateInputValue } from '../utils/delivery';
+import { formatStock, getMachineStock, loadDocumentItems } from '../utils/salesDocumentItems';
+import { formatCurrency, toNumber } from '../utils/documentTotals';
+import PaymentMethodFields from '../components/PaymentMethodFields';
+import SalesOrderConversionPanel from '../components/SalesOrderConversionPanel';
 
-const SellItem = () => {
+const NO_PAYMENT = { amount: '', paymentMethod: 'cash', chequeNumber: '' };
+
+// salesOrder: a sales order to convert to an invoice (optional)
+const SellItem = ({ salesOrder = null }) => {
+  // The sales order being converted. Its machines, prices, charges and payments
+  // are fixed; the server also takes them from the saved sales order.
+  const [linkedOrder, setLinkedOrder] = useState(salesOrder);
+  const [loadingOrder, setLoadingOrder] = useState(Boolean(salesOrder));
+  const [orderWarnings, setOrderWarnings] = useState([]);
+  // Payment received now towards the balance of the sales order (optional)
+  const [balancePayment, setBalancePayment] = useState(NO_PAYMENT);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [machines, setMachines] = useState([]);
@@ -99,6 +113,41 @@ const SellItem = () => {
   useEffect(() => {
     fetchMachines();
   }, [fetchMachines]);
+
+  // Auto-fill everything from the sales order
+  useEffect(() => {
+    if (!salesOrder) return undefined;
+    let cancelled = false;
+
+    const { name, email, phone, nic, address, vatNo } = salesOrder.customerInfo;
+    setCustomerInfo({ name, email, phone, nic, address });
+    setCustomerVatNumber(vatNo);
+    setExtras(salesOrder.extras.map(({ description, amount }) => ({ description, amount })));
+    setDiscountAmount(salesOrder.discountAmount);
+
+    const expectedDate = toDateInputValue(salesOrder.expectedDeliveryDate);
+    if (expectedDate > toDateInputValue(new Date())) {
+      setDeliveryType('later');
+      setDeliveryDate(expectedDate);
+    }
+
+    loadDocumentItems(salesOrder.items, salesOrder._id)
+      .then(({ items, warnings }) => {
+        if (cancelled) return;
+        setCart(items.map(({ stock, description, ...item }) => ({ ...item, availableStock: stock, note: description })));
+        setOrderWarnings(warnings);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(`Failed to load the sales order: ${err.userMessage || handleApiError(err).message}`);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOrder(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [salesOrder]);
 
   // Cleanup timeout on component unmount
   useEffect(() => {
@@ -195,9 +244,10 @@ const SellItem = () => {
   };
 
   const addToCart = (machine) => {
+    const { stock, reservedCount, availableSerialNumbers } = getMachineStock(machine);
     const existingItem = cart.find(item => item.machineId === machine._id);
     if (existingItem) {
-      if (existingItem.quantity < machine.quantity) {
+      if (existingItem.quantity < stock) {
         setCart(cart.map(item =>
           item.machineId === machine._id
             ? { ...item, quantity: item.quantity + 1 }
@@ -217,11 +267,12 @@ const SellItem = () => {
         quantity: 1,
         vatPercentage: 0, // Default 0% VAT per item
         warrantyMonths: 12, // Default 12 months warranty
-        availableStock: machine.quantity,
+        // Units and serial numbers reserved by sales orders can't be sold here
+        availableStock: stock,
+        reservedCount,
         note: machine.description || '', // Use machine's existing description as note
         // Serial numbers in stock for this machine, and the ones chosen for this sale
-        availableSerialNumbers: [...(machine.availableSerialNumbers || [])]
-          .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+        availableSerialNumbers,
         serialNumbers: []
       }]);
     }
@@ -254,6 +305,8 @@ const SellItem = () => {
   // without a serial must come from stock that has no serial number
   const getMinSerialsRequired = (item) => {
     const available = item.availableSerialNumbers?.length || 0;
+    // Converting a sales order: every unit that can have a serial number needs one
+    if (linkedOrder) return Math.min(item.quantity, available);
     const unitsWithoutSerials = Math.max(item.availableStock - available, 0);
     return Math.max(item.quantity - unitsWithoutSerials, 0);
   };
@@ -402,6 +455,7 @@ const SellItem = () => {
   const validateSale = async () => {
     try {
       const saleData = {
+        salesOrderId: linkedOrder?._id,
         customerInfo,
         items: cart.map(item => ({
           machineId: item.machineId,
@@ -454,6 +508,29 @@ const SellItem = () => {
     }
   };
 
+  const resetForm = () => {
+    setLinkedOrder(null);
+    setOrderWarnings([]);
+    setBalancePayment(NO_PAYMENT);
+    setCart([]);
+    setExtras([]);
+    setCustomerInfo({ name: '', email: '', phone: '', nic: '', address: '' });
+    setCustomerSearchResults([]);
+    setShowCustomerDropdown(false);
+    setCustomerVatNumber(''); // Reset customer VAT number
+
+    setDiscountAmount(0);
+    
+    // Reset payment fields to default
+    setPaymentType('full');
+    setPaidAmount(0);
+    setPaymentPeriodDays(60);
+    setPaymentMethod('cash');
+    setChequeNumber('');
+    setDeliveryType('immediate');
+    setDeliveryDate('');
+  };
+
   const handleSale = async () => {
     // Clear previous errors
     setError('');
@@ -461,6 +538,11 @@ const SellItem = () => {
     if (cart.length === 0) {
       setError('Please add items to cart before processing sale.');
       setTimeout(() => setError(''), 5000);
+      return;
+    }
+
+    if (linkedOrder && cart.length !== linkedOrder.items.length) {
+      setError('Some machines of this sales order are no longer in the inventory, so it cannot be converted.');
       return;
     }
 
@@ -476,9 +558,19 @@ const SellItem = () => {
       return;
     }
 
+    const paidNow = linkedOrder ? toNumber(balancePayment.amount) : 0;
+    if (paidNow < 0 || (linkedOrder && paidNow > linkedOrder.remainingAmount)) {
+      setError(`The payment received now must be between 0 and the balance (${formatCurrency(linkedOrder.remainingAmount)}).`);
+      return;
+    }
+    if (paidNow > 0 && balancePayment.paymentMethod === 'cheque' && !balancePayment.chequeNumber.trim()) {
+      setError('Cheque number is required when payment method is cheque.');
+      return;
+    }
+
     const missingSerials = cart.find(item => (item.serialNumbers?.length || 0) < getMinSerialsRequired(item));
     if (missingSerials) {
-      setError(`Select at least ${getMinSerialsRequired(missingSerials)} serial number(s) for ${missingSerials.name} - all other units in stock have serial numbers.`);
+      setError(`Select at least ${getMinSerialsRequired(missingSerials)} serial number(s) for ${missingSerials.name}${linkedOrder ? '.' : ' - all other units in stock have serial numbers.'}`);
       return;
     }
 
@@ -527,6 +619,10 @@ const SellItem = () => {
       const deliveryDateToSend = deliveryType === 'later' ? dateInputToISO(deliveryDate) : null;
 
       const saleData = {
+        // Sales order being converted; its payments are already on the server
+        salesOrderId: linkedOrder?._id,
+        salesOrderVersion: linkedOrder?.__v,
+        additionalPayment: paidNow > 0 ? { ...balancePayment, amount: paidNow } : undefined,
         customerInfo: {
           name: customerInfo.name.trim(),
           phone: customerInfo.phone.trim(),
@@ -564,6 +660,7 @@ const SellItem = () => {
       
       if (response.data.success) {
         const orderData = response.data.data.orderSummary;
+        const savedOrder = response.data.data.order;
         setSuccessMessage(`Sale processed successfully! Order ID: ${orderData.orderId}`);
         
         // Generate and download invoice
@@ -596,6 +693,15 @@ const SellItem = () => {
             chequeNumber: paymentMethod === 'cheque' ? chequeNumber.trim() : '',
             paidAmount: paymentType === 'partial' ? paidToSend : getFinalTotal(),
             remainingAmount: paymentType === 'partial' ? Math.round((finalTotal - paidToSend) * 100) / 100 : 0,
+            // Sales order and its payments, when converting one
+            ...(linkedOrder && {
+              paymentType: savedOrder.paymentType,
+              paidAmount: savedOrder.paidAmount,
+              remainingAmount: savedOrder.remainingAmount,
+              payments: savedOrder.paymentHistory,
+              salesOrderNumber: savedOrder.salesOrderNumber,
+              proformaNumber: savedOrder.proformaNumber
+            }),
             // Delivery / warranty start (for warranty wording on the invoice)
             deliveryType,
             deliveryDate: deliveryDateToSend
@@ -612,24 +718,7 @@ const SellItem = () => {
           setSuccessMessage(`Sale processed successfully! Order ID: ${orderData.orderId}. Note: Invoice generation failed.`);
         }
         
-        // Reset form
-        setCart([]);
-        setExtras([]);
-        setCustomerInfo({ name: '', email: '', phone: '', nic: '', address: '' });
-        setCustomerSearchResults([]);
-        setShowCustomerDropdown(false);
-        setCustomerVatNumber(''); // Reset customer VAT number
-
-        setDiscountAmount(0);
-        
-        // Reset payment fields to default
-        setPaymentType('full');
-        setPaidAmount(0);
-        setPaymentPeriodDays(60);
-        setPaymentMethod('cash');
-        setChequeNumber('');
-        setDeliveryType('immediate');
-        setDeliveryDate('');
+        resetForm();
 
         // Refresh machines to get updated stock
         await fetchMachines();
@@ -660,7 +749,9 @@ const SellItem = () => {
         <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-slate-800 to-slate-600 bg-clip-text text-transparent">
           Sell Item
         </h1>
-        <p className="text-slate-600 mt-2 text-sm sm:text-base">Process sales and manage customer orders</p>
+        <p className="text-slate-600 mt-2 text-sm sm:text-base">
+          {linkedOrder ? `Converting sales order ${linkedOrder.salesOrderNumber} to an invoice` : 'Process sales and manage customer orders'}
+        </p>
       </div>
 
       {/* Alert Messages */}
@@ -692,6 +783,20 @@ const SellItem = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 mb-4 sm:mb-6">
         {/* Product Selection */}
         <div className="lg:col-span-1">
+          {linkedOrder ? (
+            <SalesOrderConversionPanel
+              salesOrder={linkedOrder}
+              loading={loadingOrder}
+              warnings={orderWarnings}
+              shortages={cart
+                .filter((item) => item.quantity > item.availableStock)
+                .map((item) => `${item.name}: ${item.quantity} needed but only ${item.availableStock} in stock${item.reservedCount > 0 ? ` (${item.reservedCount} more reserved for other sales orders)` : ''}. Add the stock to the inventory before completing this sale.`)}
+              onCancel={() => {
+                clearMessages();
+                resetForm();
+              }}
+            />
+          ) : (
           <div className="bg-white/60 backdrop-blur-sm rounded-2xl shadow-xl border border-slate-200/50 p-4 sm:p-6 h-full">
             <h3 className="text-lg sm:text-xl font-bold text-slate-800 mb-3 sm:mb-4">Available Machines</h3>
             
@@ -744,34 +849,36 @@ const SellItem = () => {
                     <p className="text-slate-600">No machines found matching your criteria.</p>
                   </div>
                 ) : (
-                  machines.map((machine) => (
+                  machines.map((machine) => {
+                    const machineStock = getMachineStock(machine);
+                    return (
                     <div key={machine._id} className="border border-slate-200 rounded-lg p-3 hover:shadow-md transition-all duration-200 bg-white/50">
                       <div className="flex items-center justify-between">
                         <div className="flex-1">
                           <div className="flex items-center gap-2 mb-1">
                             <h4 className="font-semibold text-slate-800 text-sm">{machine.name}</h4>
                             <span className="text-xs text-slate-500 bg-slate-100 px-2 py-1 rounded">ID: {machine.itemId}</span>
-                            {machine.availableSerialNumbers?.length > 0 && (
+                            {machineStock.availableSerialNumbers.length > 0 && (
                               <span className="text-xs text-blue-700 bg-blue-50 border border-blue-100 px-2 py-1 rounded">
-                                {machine.availableSerialNumbers.length} serial no.
+                                {machineStock.availableSerialNumbers.length} serial no.
                               </span>
                             )}
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-base font-bold text-slate-800">Rs. {machine.price.toFixed(2)}</span>
                             <span className={`text-xs px-2 py-1 rounded-full ${
-                              machine.quantity >= 15 ? 'bg-green-100 text-green-600' :
-                              machine.quantity >= 3 ? 'bg-yellow-100 text-yellow-600' :
+                              machineStock.stock >= 15 ? 'bg-green-100 text-green-600' :
+                              machineStock.stock >= 3 ? 'bg-yellow-100 text-yellow-600' :
                               'bg-red-100 text-red-600'
                             }`}>
-                              Stock: {machine.quantity}
+                              {formatStock(machineStock)}
                             </span>
                           </div>
                         </div>
                         <div className="ml-3">
                           <button
                             onClick={() => addToCart(machine)}
-                            disabled={machine.quantity === 0}
+                            disabled={machineStock.stock === 0}
                             className="px-3 py-2 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:scale-105 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed text-sm whitespace-nowrap"
                           >
                             Add to Cart
@@ -779,7 +886,8 @@ const SellItem = () => {
                         </div>
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}
@@ -834,6 +942,7 @@ const SellItem = () => {
               </div>
             )}
           </div>
+          )}
         </div>
 
         {/* Cart Section with VAT/Discount and Extra Charges */}
@@ -857,12 +966,14 @@ const SellItem = () => {
                             <h5 className="font-medium text-slate-800 text-sm">{item.name}</h5>
                             <p className="text-xs text-slate-600">ID: {item.itemId}</p>
                           </div>
-                          <button
-                            onClick={() => removeFromCart(item.machineId)}
-                            className="text-red-500 hover:text-red-700 text-xs"
-                          >
-                            <XMarkIcon className="w-4 h-4" />
-                          </button>
+                          {!linkedOrder && (
+                            <button
+                              onClick={() => removeFromCart(item.machineId)}
+                              className="text-red-500 hover:text-red-700 text-xs"
+                            >
+                              <XMarkIcon className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                         
                         {/* Quantity Controls */}
@@ -870,19 +981,21 @@ const SellItem = () => {
                           <div className="flex items-center space-x-2">
                             <button
                               onClick={() => updateCartQuantity(item.machineId, -1)}
-                              className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center hover:bg-slate-300"
+                              disabled={Boolean(linkedOrder)}
+                              className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center hover:bg-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <MinusIcon className="w-3 h-3" />
                             </button>
                             <span className="text-sm font-medium">Qty: {item.quantity}</span>
                             <button
                               onClick={() => updateCartQuantity(item.machineId, 1)}
-                              className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center hover:bg-slate-300"
+                              disabled={Boolean(linkedOrder)}
+                              className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center hover:bg-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <PlusIcon className="w-3 h-3" />
                             </button>
                           </div>
-                          <span className="text-xs text-slate-500">Stock: {item.availableStock}</span>
+                          <span className="text-xs text-slate-500">{formatStock({ stock: item.availableStock, reservedCount: item.reservedCount })}</span>
                         </div>
 
                         {/* Serial Number Selection */}
@@ -936,7 +1049,10 @@ const SellItem = () => {
                               </div>
                               {selected.length < minRequired && (
                                 <p className="text-xs text-amber-700 mt-2">
-                                  Select at least {minRequired} serial number(s) - only {Math.max(item.availableStock - item.availableSerialNumbers.length, 0)} unit(s) in stock have no serial number.
+                                  Select at least {minRequired} serial number(s)
+                                  {linkedOrder
+                                    ? ' to complete this sales order.'
+                                    : ` - only ${Math.max(item.availableStock - item.availableSerialNumbers.length, 0)} unit(s) in stock have no serial number.`}
                                 </p>
                               )}
                             </div>
@@ -973,6 +1089,7 @@ const SellItem = () => {
                               max="100"
                               step="0.1"
                               value={item.vatPercentage}
+                              disabled={Boolean(linkedOrder)}
                               onChange={(e) => updateCartItemVAT(item.machineId, e.target.value)}
                               className="w-full px-2 py-1 text-xs border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                             />
@@ -984,6 +1101,7 @@ const SellItem = () => {
                               min="0"
                               step="1"
                               value={item.warrantyMonths}
+                              disabled={Boolean(linkedOrder)}
                               onChange={(e) => updateCartItemWarranty(item.machineId, e.target.value)}
                               className="w-full px-2 py-1 text-xs border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                             />
@@ -995,6 +1113,7 @@ const SellItem = () => {
                           <label className="block text-xs font-medium text-slate-700 mb-1">Machine Description:</label>
                           <textarea
                             value={item.note || ''}
+                            disabled={Boolean(linkedOrder)}
                             onChange={(e) => updateCartItemNote(item.machineId, e.target.value)}
                             rows="2"
                             maxLength={1200}
@@ -1058,6 +1177,7 @@ const SellItem = () => {
                   min="0"
                   step="0.01"
                   value={discountAmount}
+                  disabled={Boolean(linkedOrder)}
                   onChange={(e) => {
                     const value = parseFloat(e.target.value) || 0;
                     // Allow user to input any value, but it will be capped in calculations
@@ -1086,13 +1206,15 @@ const SellItem = () => {
                   <ReceiptPercentIcon className="w-5 h-5 mr-2" />
                   Extra Charges
                 </h3>
-                <button
-                  onClick={addExtra}
-                  className="text-sm bg-blue-500 text-white px-3 py-1 rounded-lg hover:bg-blue-600"
-                >
-                  <PlusIcon className="w-4 h-4 inline mr-1" />
-                  Add
-                </button>
+                {!linkedOrder && (
+                  <button
+                    onClick={addExtra}
+                    className="text-sm bg-blue-500 text-white px-3 py-1 rounded-lg hover:bg-blue-600"
+                  >
+                    <PlusIcon className="w-4 h-4 inline mr-1" />
+                    Add
+                  </button>
+                )}
               </div>
               
               {extras.length === 0 ? (
@@ -1105,6 +1227,7 @@ const SellItem = () => {
                         type="text"
                         placeholder="Description"
                         value={extra.description}
+                        disabled={Boolean(linkedOrder)}
                         onChange={(e) => updateExtra(index, 'description', e.target.value)}
                         className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white/50"
                       />
@@ -1112,15 +1235,18 @@ const SellItem = () => {
                         type="number"
                         placeholder="Amount"
                         value={extra.amount || ''}
+                        disabled={Boolean(linkedOrder)}
                         onChange={(e) => updateExtra(index, 'amount', e.target.value)}
                         className="w-20 px-2 py-2 border border-slate-300 rounded-lg text-sm bg-white/50"
                       />
-                      <button
-                        onClick={() => removeExtra(index)}
-                        className="text-red-500 hover:text-red-700 p-2"
-                      >
-                        <XMarkIcon className="w-4 h-4" />
-                      </button>
+                      {!linkedOrder && (
+                        <button
+                          onClick={() => removeExtra(index)}
+                          className="text-red-500 hover:text-red-700 p-2"
+                        >
+                          <XMarkIcon className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1264,7 +1390,53 @@ const SellItem = () => {
           />
         </div>
 
-        {/* Payment Options (above action buttons) */}
+        {/* Sales order with a balance: optional payment on conversion */}
+        {linkedOrder?.remainingAmount > 0 && (
+          <div className="mb-6 bg-slate-50 border border-slate-200 rounded-lg p-4">
+            <h4 className="font-medium text-slate-900">Payment Received Now (Optional)</h4>
+            <p className="text-sm text-slate-600 mb-4">
+              Leave empty if nothing is paid now. The rest can be collected later on the Past Orders page.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+              <div>
+                <div className="flex justify-between mb-2">
+                  <label htmlFor="balance-payment-amount" className="text-sm font-medium text-slate-700">Amount (Rs.)</label>
+                  <button
+                    type="button"
+                    onClick={() => setBalancePayment({ ...balancePayment, amount: String(linkedOrder.remainingAmount) })}
+                    className="text-sm text-blue-600 hover:text-blue-800"
+                  >
+                    Pay full balance
+                  </button>
+                </div>
+                <input
+                  id="balance-payment-amount"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="0.00"
+                  value={balancePayment.amount}
+                  onChange={(e) => setBalancePayment({ ...balancePayment, amount: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white/50"
+                />
+              </div>
+              <PaymentMethodFields
+                idPrefix="balance-payment"
+                value={balancePayment}
+                onChange={setBalancePayment}
+              />
+            </div>
+            <div className="mt-4 flex justify-between text-sm text-slate-700">
+              <span>Balance after this sale:</span>
+              <span className="font-semibold">
+                {formatCurrency(Math.max(0, linkedOrder.remainingAmount - toNumber(balancePayment.amount)))}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Payment Options (above action buttons). Direct sales only. */}
+        {!linkedOrder && (
         <div className="mb-6 grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
           <div className="md:col-span-1">
             <label className="block text-sm font-medium text-slate-700 mb-2">Payment Type</label>
@@ -1324,6 +1496,7 @@ const SellItem = () => {
           )}
 
         </div>
+        )}
 
         {/* Delivery / Warranty Start */}
         <div className="mb-6 grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
@@ -1363,7 +1536,7 @@ const SellItem = () => {
         <div className="flex justify-center">
           <button
             onClick={handleSale}
-            disabled={cart.length === 0 || processing}
+            disabled={cart.length === 0 || processing || loadingOrder}
             className="px-8 py-4 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-xl font-bold text-lg hover:scale-105 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shadow-lg"
           >
             {processing ? (

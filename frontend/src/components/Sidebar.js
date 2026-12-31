@@ -11,6 +11,7 @@ import {
   BanknotesIcon,
   DocumentTextIcon,
   DocumentCheckIcon,
+  ClipboardDocumentListIcon,
   TagIcon
 } from '@heroicons/react/24/outline';
 import authService from '../services/authService';
@@ -68,6 +69,12 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, activeTab, setActiveTab }) => {
         name: 'Proforma Invoices',
         icon: DocumentCheckIcon,
         gradient: 'from-violet-500 to-violet-600',
+      },
+      {
+        id: 'sales-orders',
+        name: 'Sales Orders',
+        icon: ClipboardDocumentListIcon,
+        gradient: 'from-fuchsia-500 to-fuchsia-600',
       },
       {
         id: 'past-orders',
