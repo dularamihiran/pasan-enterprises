@@ -66,6 +66,7 @@ const dashboardRoutes = require('./routes/dashboard');
 const categoriesRoutes = require('./routes/categories');
 const refundRoutes = require('./routes/refunds');
 const quotationRoutes = require('./routes/quotations');
+const proformaInvoiceRoutes = require('./routes/proformaInvoices');
 
 // Use routes
 app.use('/api/users', userRoutes);
@@ -78,6 +79,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/categories', categoriesRoutes);
 app.use('/api/refunds', refundRoutes);
 app.use('/api/quotations', quotationRoutes);
+app.use('/api/proforma-invoices', proformaInvoiceRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

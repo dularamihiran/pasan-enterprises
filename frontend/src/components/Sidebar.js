@@ -10,6 +10,7 @@ import {
   ChartBarIcon,
   BanknotesIcon,
   DocumentTextIcon,
+  DocumentCheckIcon,
   TagIcon
 } from '@heroicons/react/24/outline';
 import authService from '../services/authService';
@@ -61,6 +62,12 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, activeTab, setActiveTab }) => {
         name: 'Quotation',
         icon: DocumentTextIcon,
         gradient: 'from-indigo-500 to-indigo-600',
+      },
+      {
+        id: 'proforma-invoices',
+        name: 'Proforma Invoices',
+        icon: DocumentCheckIcon,
+        gradient: 'from-violet-500 to-violet-600',
       },
       {
         id: 'past-orders',

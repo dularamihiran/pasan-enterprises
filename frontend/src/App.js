@@ -9,6 +9,7 @@ const ViewInventory = lazy(() => import('./pages/ViewInventory'));
 const SerialNumbers = lazy(() => import('./pages/SerialNumbers'));
 const SellItem = lazy(() => import('./pages/SellItem'));
 const Quotation = lazy(() => import('./pages/Quotation'));
+const ProformaInvoices = lazy(() => import('./pages/ProformaInvoices'));
 const PastOrders = lazy(() => import('./pages/PastOrders'));
 const Refunds = lazy(() => import('./pages/Refunds'));
 const AddInventory = lazy(() => import('./pages/AddInventory'));
@@ -87,7 +88,9 @@ function App() {
       </div>
     );
 
-    const PageContent = () => {
+    // Plain function, not a component: a component defined here would be a new
+    // type on every App render, remounting the page and clearing its form
+    const getPageContent = () => {
       switch (activeTab) {
         case 'dashboard':
           // Protected: Only admin can access dashboard
@@ -104,6 +107,8 @@ function App() {
           return <SellItem />;
         case 'quotation':
           return <Quotation />;
+        case 'proforma-invoices':
+          return <ProformaInvoices />;
         case 'past-orders':
           return <PastOrders />;
         case 'refunds':
@@ -128,7 +133,7 @@ function App() {
 
     return (
       <React.Suspense fallback={LoadingFallback}>
-        <PageContent />
+        {getPageContent()}
       </React.Suspense>
     );
   };

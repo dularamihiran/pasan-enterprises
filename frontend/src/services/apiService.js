@@ -197,6 +197,15 @@ export const quotationAPI = {
   getAll: (params = {}) => api.get('/quotations', { params }),
 };
 
+// Proforma Invoice API
+export const proformaInvoiceAPI = {
+  // Save a new proforma invoice (creator is taken from the logged-in user's token)
+  create: (data) => api.post('/proforma-invoices', data),
+
+  // Get saved proforma invoices with pagination/search: { page, limit, search }
+  getAll: (params = {}) => api.get('/proforma-invoices', { params }),
+};
+
 // User API
 export const userAPI = {
   // Login user
