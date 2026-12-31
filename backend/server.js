@@ -69,6 +69,7 @@ const quotationRoutes = require('./routes/quotations');
 const proformaInvoiceRoutes = require('./routes/proformaInvoices');
 const salesOrderRoutes = require('./routes/salesOrders');
 const procurementRoutes = require('./routes/procurements');
+const stockRequestRoutes = require('./routes/stockRequests');
 
 // Use routes
 app.use('/api/users', userRoutes);
@@ -84,6 +85,7 @@ app.use('/api/quotations', quotationRoutes);
 app.use('/api/proforma-invoices', proformaInvoiceRoutes);
 app.use('/api/sales-orders', salesOrderRoutes);
 app.use('/api/procurements', procurementRoutes);
+app.use('/api/stock-requests', stockRequestRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

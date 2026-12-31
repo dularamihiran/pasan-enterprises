@@ -35,6 +35,10 @@ const getStatCards = (stats) => [
   { title: 'Not Fully Paid', value: stats.notFullyPaidCount, icon: BanknotesIcon, gradient: 'from-orange-500 to-orange-600' }
 ];
 
+const FILTERS = [
+  { name: 'status', label: 'Filter by status', allLabel: 'All Statuses', options: PROCUREMENT_STATUSES }
+];
+
 const Badge = ({ className, children }) => (
   <span className={`text-xs font-medium px-2 py-1 rounded-full ${className}`}>{children}</span>
 );
@@ -133,7 +137,7 @@ const Procurements = () => {
         fetchStats={procurementAPI.getStats}
         getStatCards={getStatCards}
         refreshKey={refreshKey}
-        statusOptions={PROCUREMENT_STATUSES}
+        filters={FILTERS}
         getNumber={(procurement) => procurement.procurementNumber}
         renderBadges={(procurement) => <Badges procurement={procurement} />}
         renderInfo={(procurement) => <Info procurement={procurement} />}

@@ -12,6 +12,7 @@ const Quotation = lazy(() => import('./pages/Quotation'));
 const ProformaInvoices = lazy(() => import('./pages/ProformaInvoices'));
 const SalesOrders = lazy(() => import('./pages/SalesOrders'));
 const Procurements = lazy(() => import('./pages/Procurements'));
+const StockRequests = lazy(() => import('./pages/StockRequests'));
 const PastOrders = lazy(() => import('./pages/PastOrders'));
 const Refunds = lazy(() => import('./pages/Refunds'));
 const AddInventory = lazy(() => import('./pages/AddInventory'));
@@ -130,6 +131,8 @@ function App() {
           );
         case 'procurements':
           return <Procurements />;
+        case 'stock-requests':
+          return <StockRequests />;
         case 'past-orders':
           return <PastOrders />;
         case 'refunds':

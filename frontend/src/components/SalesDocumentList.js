@@ -25,12 +25,14 @@ export const formatDateTime = (date) =>
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
   });
 
-// List page shared by proforma invoices, sales orders and procurements, newest first.
-//  - fetchPage:     ({ page, limit, search?, status? }) => API response
+// List page shared by proforma invoices, sales orders, procurements and stock
+// requests, newest first.
+//  - fetchPage:     ({ page, limit, search?, ...filters }) => API response
 //  - fetchStats:    () => API response with the numbers for the stat cards
 //  - getStatCards:  (stats) => cards for StatCards
 //  - refreshKey:    change it to load the list and stats again
-//  - statusOptions: [{ value, label }] shows a status filter (optional)
+//  - filters:       [{ name, label, allLabel, options: [{ value, label }] }] shows a
+//                   dropdown for each, sent to fetchPage by name (optional)
 //  - renderInfo:    (record) => content instead of the customer, date, total and creator
 //  - renderBadges / renderMeta / renderActions / renderDetails: (record) => content
 const SalesDocumentList = ({
@@ -44,7 +46,7 @@ const SalesDocumentList = ({
   fetchStats,
   getStatCards,
   refreshKey,
-  statusOptions,
+  filters = [],
   getNumber,
   renderInfo,
   renderBadges,
@@ -58,7 +60,7 @@ const SalesDocumentList = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [searchInput, setSearchInput] = useState('');
-  const [query, setQuery] = useState({ search: '', status: '', page: 1 });
+  const [query, setQuery] = useState({ search: '', filters: {}, page: 1 });
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [expandedId, setExpandedId] = useState(null);
@@ -78,9 +80,8 @@ const SalesDocumentList = ({
     const load = async () => {
       try {
         setLoading(true);
-        const params = { page: query.page, limit: ITEMS_PER_PAGE };
+        const params = { ...query.filters, page: query.page, limit: ITEMS_PER_PAGE };
         if (query.search) params.search = query.search;
-        if (query.status) params.status = query.status;
         const response = await fetchPage(params);
         if (cancelled) return;
         setRecords(response.data.data);
@@ -162,17 +163,22 @@ const SalesDocumentList = ({
             className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white/60"
           />
         </div>
-        {statusOptions && (
+        {filters.map(({ name, label, allLabel, options }) => (
           <select
-            aria-label="Filter by status"
-            value={query.status}
-            onChange={(e) => setQuery({ ...query, status: e.target.value, page: 1 })}
+            key={name}
+            aria-label={label}
+            value={query.filters[name] || ''}
+            onChange={(e) => setQuery({
+              ...query,
+              filters: { ...query.filters, [name]: e.target.value || undefined },
+              page: 1
+            })}
             className="px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white/60"
           >
-            <option value="">All Statuses</option>
-            {statusOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            <option value="">{allLabel}</option>
+            {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
-        )}
+        ))}
       </div>
 
       <div className="bg-white/60 backdrop-blur-sm rounded-2xl shadow-xl border border-slate-200/50 overflow-hidden">
@@ -190,7 +196,7 @@ const SalesDocumentList = ({
           <div className="text-center py-12">
             <DocumentCheckIcon className="w-12 h-12 text-slate-400 mx-auto mb-4" />
             <p className="text-slate-600">
-              {query.search || query.status ? `No ${documentName} match your search` : `No ${documentName} yet`}
+              {query.search || Object.values(query.filters).some(Boolean) ? `No ${documentName} match your search` : `No ${documentName} yet`}
             </p>
           </div>
         ) : (

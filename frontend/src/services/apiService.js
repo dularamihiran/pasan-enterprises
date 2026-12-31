@@ -248,6 +248,24 @@ export const procurementAPI = {
   updateStatus: (id, data) => api.patch(`/procurements/${id}/status`, data),
 };
 
+// Stock Request API (machines requested from the employee in China; records only)
+export const stockRequestAPI = {
+  // Save a new request. data: { machineName, quantity, priority, note }
+  create: (data) => api.post('/stock-requests', data),
+
+  // Get requests with pagination/search: { page, limit, search, status, priority }
+  getAll: (params = {}) => api.get('/stock-requests', { params }),
+
+  // Get the numbers for the stat cards
+  getStats: () => api.get('/stock-requests/stats'),
+
+  // Edit a pending request. data.version must be its __v
+  update: (id, data) => api.put(`/stock-requests/${id}`, data),
+
+  // Change the status. data: { version, status, note }
+  updateStatus: (id, data) => api.patch(`/stock-requests/${id}/status`, data),
+};
+
 // User API
 export const userAPI = {
   // Login user

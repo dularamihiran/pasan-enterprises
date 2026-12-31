@@ -13,7 +13,8 @@ import {
   DocumentCheckIcon,
   ClipboardDocumentListIcon,
   TagIcon,
-  TruckIcon
+  TruckIcon,
+  InboxArrowDownIcon
 } from '@heroicons/react/24/outline';
 import authService from '../services/authService';
 
@@ -88,6 +89,12 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, activeTab, setActiveTab }) => {
         name: 'Refunds',
         icon: BanknotesIcon,
         gradient: 'from-red-500 to-red-600',
+      },
+      {
+        id: 'stock-requests',
+        name: 'Stock Requests',
+        icon: InboxArrowDownIcon,
+        gradient: 'from-sky-500 to-sky-600',
       },
       {
         id: 'procurements',
@@ -211,7 +218,7 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, activeTab, setActiveTab }) => {
           <div className="text-center">
             <div className="text-xs text-slate-400 space-y-1">
               <p className="font-medium">&copy; 2026 P.E. INDUSTRIAL AUTOMATION</p>
-              <p className="text-slate-500">Version 1.0.6</p>
+              <p className="text-slate-500">Version 2.0.0</p>
             </div>
             <div className="mt-2 lg:mt-3 flex justify-center space-x-1">
               <div className="w-2 h-2 bg-gradient-to-r from-green-400 to-green-500 rounded-full animate-pulse"></div>
