@@ -96,23 +96,17 @@ const toUserRef = (user) => ({ userId: user._id, fullName: user.fullName });
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// Newest first, with pagination and search over the given fields
-const listSalesDocuments = async (Model, searchFields, { page, limit, search }) => {
+// Newest first, with pagination and search over the given fields. `filter` limits
+// which documents are listed.
+const listDocuments = async (Model, searchFields, { page, limit, search }, filter = {}) => {
   const pageNumber = Math.max(1, parseInt(page, 10) || 1);
   const pageSize = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
   const term = String(search || '').trim();
 
-  const query = {};
+  const query = { ...filter };
   if (term) {
     const regex = { $regex: escapeRegex(term), $options: 'i' };
-    query.$or = [
-      ...searchFields,
-      'customerInfo.name',
-      'customerInfo.phone',
-      'items.name',
-      'items.serialNumbers',
-      'createdBy.fullName'
-    ].map((field) => ({ [field]: regex }));
+    query.$or = searchFields.map((field) => ({ [field]: regex }));
   }
 
   const [data, total] = await Promise.all([
@@ -122,6 +116,16 @@ const listSalesDocuments = async (Model, searchFields, { page, limit, search }) 
 
   return { success: true, data, total, page: pageNumber, pages: Math.max(1, Math.ceil(total / pageSize)) };
 };
+
+const listSalesDocuments = (Model, searchFields, params) =>
+  listDocuments(Model, [
+    ...searchFields,
+    'customerInfo.name',
+    'customerInfo.phone',
+    'items.name',
+    'items.serialNumbers',
+    'createdBy.fullName'
+  ], params);
 
 // Sends the right response for an error thrown while handling a request
 const sendError = (res, error, message) => {
@@ -153,6 +157,7 @@ module.exports = {
   generateDocumentNumber,
   buildSalesDocument,
   toUserRef,
+  listDocuments,
   listSalesDocuments,
   sendError
 };

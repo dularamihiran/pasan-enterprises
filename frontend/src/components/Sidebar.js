@@ -12,7 +12,8 @@ import {
   DocumentTextIcon,
   DocumentCheckIcon,
   ClipboardDocumentListIcon,
-  TagIcon
+  TagIcon,
+  TruckIcon
 } from '@heroicons/react/24/outline';
 import authService from '../services/authService';
 
@@ -87,6 +88,12 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, activeTab, setActiveTab }) => {
         name: 'Refunds',
         icon: BanknotesIcon,
         gradient: 'from-red-500 to-red-600',
+      },
+      {
+        id: 'procurements',
+        name: 'Procurements',
+        icon: TruckIcon,
+        gradient: 'from-amber-500 to-amber-600',
       },
       {
         id: 'add-inventory',

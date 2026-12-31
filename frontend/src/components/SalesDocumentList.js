@@ -25,11 +25,13 @@ export const formatDateTime = (date) =>
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
   });
 
-// List page shared by proforma invoices and sales orders, newest first.
-//  - fetchPage:     ({ page, limit, search? }) => API response
+// List page shared by proforma invoices, sales orders and procurements, newest first.
+//  - fetchPage:     ({ page, limit, search?, status? }) => API response
 //  - fetchStats:    () => API response with the numbers for the stat cards
 //  - getStatCards:  (stats) => cards for StatCards
 //  - refreshKey:    change it to load the list and stats again
+//  - statusOptions: [{ value, label }] shows a status filter (optional)
+//  - renderInfo:    (record) => content instead of the customer, date, total and creator
 //  - renderBadges / renderMeta / renderActions / renderDetails: (record) => content
 const SalesDocumentList = ({
   title,
@@ -42,7 +44,9 @@ const SalesDocumentList = ({
   fetchStats,
   getStatCards,
   refreshKey,
+  statusOptions,
   getNumber,
+  renderInfo,
   renderBadges,
   renderMeta,
   renderActions,
@@ -54,7 +58,7 @@ const SalesDocumentList = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [searchInput, setSearchInput] = useState('');
-  const [query, setQuery] = useState({ search: '', page: 1 });
+  const [query, setQuery] = useState({ search: '', status: '', page: 1 });
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [expandedId, setExpandedId] = useState(null);
@@ -64,7 +68,7 @@ const SalesDocumentList = ({
   useEffect(() => {
     const timer = setTimeout(() => {
       const search = searchInput.trim();
-      setQuery((prev) => (prev.search === search ? prev : { search, page: 1 }));
+      setQuery((prev) => (prev.search === search ? prev : { ...prev, search, page: 1 }));
     }, 400);
     return () => clearTimeout(timer);
   }, [searchInput]);
@@ -76,6 +80,7 @@ const SalesDocumentList = ({
         setLoading(true);
         const params = { page: query.page, limit: ITEMS_PER_PAGE };
         if (query.search) params.search = query.search;
+        if (query.status) params.status = query.status;
         const response = await fetchPage(params);
         if (cancelled) return;
         setRecords(response.data.data);
@@ -145,16 +150,29 @@ const SalesDocumentList = ({
 
       {stats && <StatCards cards={getStatCards(stats)} />}
 
-      <div className="relative mb-6">
-        <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />
-        <input
-          type="text"
-          aria-label={`Search ${documentName}`}
-          placeholder={searchPlaceholder}
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white/60"
-        />
+      <div className="flex flex-col sm:flex-row gap-3 mb-6">
+        <div className="relative flex-1">
+          <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />
+          <input
+            type="text"
+            aria-label={`Search ${documentName}`}
+            placeholder={searchPlaceholder}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white/60"
+          />
+        </div>
+        {statusOptions && (
+          <select
+            aria-label="Filter by status"
+            value={query.status}
+            onChange={(e) => setQuery({ ...query, status: e.target.value, page: 1 })}
+            className="px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white/60"
+          >
+            <option value="">All Statuses</option>
+            {statusOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        )}
       </div>
 
       <div className="bg-white/60 backdrop-blur-sm rounded-2xl shadow-xl border border-slate-200/50 overflow-hidden">
@@ -172,7 +190,7 @@ const SalesDocumentList = ({
           <div className="text-center py-12">
             <DocumentCheckIcon className="w-12 h-12 text-slate-400 mx-auto mb-4" />
             <p className="text-slate-600">
-              {query.search ? `No ${documentName} match your search` : `No ${documentName} yet`}
+              {query.search || query.status ? `No ${documentName} match your search` : `No ${documentName} yet`}
             </p>
           </div>
         ) : (
@@ -188,10 +206,14 @@ const SalesDocumentList = ({
                         {renderBadges?.(record)}
                       </div>
                       <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-600">
-                        <span className="flex items-center"><UserIcon className="w-4 h-4 mr-2 text-slate-400" />{record.customerInfo.name} • {record.customerInfo.phone}</span>
-                        <span className="flex items-center"><CalendarDaysIcon className="w-4 h-4 mr-2 text-slate-400" />{formatDateTime(record.createdAt)}</span>
-                        <span className="flex items-center font-medium text-slate-900"><CurrencyDollarIcon className="w-4 h-4 mr-2 text-slate-400" />{formatCurrency(record.finalTotal)}</span>
-                        <span className="flex items-center"><UserCircleIcon className="w-4 h-4 mr-2 text-slate-400" />Created by {record.createdBy.fullName}</span>
+                        {renderInfo ? renderInfo(record) : (
+                          <>
+                            <span className="flex items-center"><UserIcon className="w-4 h-4 mr-2 text-slate-400" />{record.customerInfo.name} • {record.customerInfo.phone}</span>
+                            <span className="flex items-center"><CalendarDaysIcon className="w-4 h-4 mr-2 text-slate-400" />{formatDateTime(record.createdAt)}</span>
+                            <span className="flex items-center font-medium text-slate-900"><CurrencyDollarIcon className="w-4 h-4 mr-2 text-slate-400" />{formatCurrency(record.finalTotal)}</span>
+                            <span className="flex items-center"><UserCircleIcon className="w-4 h-4 mr-2 text-slate-400" />Created by {record.createdBy.fullName}</span>
+                          </>
+                        )}
                         {renderMeta?.(record)}
                       </div>
                     </div>

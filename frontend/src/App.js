@@ -11,6 +11,7 @@ const SellItem = lazy(() => import('./pages/SellItem'));
 const Quotation = lazy(() => import('./pages/Quotation'));
 const ProformaInvoices = lazy(() => import('./pages/ProformaInvoices'));
 const SalesOrders = lazy(() => import('./pages/SalesOrders'));
+const Procurements = lazy(() => import('./pages/Procurements'));
 const PastOrders = lazy(() => import('./pages/PastOrders'));
 const Refunds = lazy(() => import('./pages/Refunds'));
 const AddInventory = lazy(() => import('./pages/AddInventory'));
@@ -127,6 +128,8 @@ function App() {
               onConvert={(salesOrder) => openPage('sell-item', salesOrder)}
             />
           );
+        case 'procurements':
+          return <Procurements />;
         case 'past-orders':
           return <PastOrders />;
         case 'refunds':

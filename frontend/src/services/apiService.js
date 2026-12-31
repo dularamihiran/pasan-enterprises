@@ -227,6 +227,27 @@ export const salesOrderAPI = {
   addPayment: (id, data) => api.post(`/sales-orders/${id}/payments`, data),
 };
 
+// Procurement API (purchase orders to suppliers; records only)
+export const procurementAPI = {
+  // Save a new purchase order
+  create: (data) => api.post('/procurements', data),
+
+  // Get purchase orders with pagination/search: { page, limit, search, status }
+  getAll: (params = {}) => api.get('/procurements', { params }),
+
+  // Get the numbers for the stat cards
+  getStats: () => api.get('/procurements/stats'),
+
+  // Get the choices for the form: { salesOrders (not invoiced yet), suppliers }
+  getFormOptions: () => api.get('/procurements/form-options'),
+
+  // Edit a purchase order. data.version must be its __v
+  update: (id, data) => api.put(`/procurements/${id}`, data),
+
+  // Change the status. data: { version, status, shipping, items }
+  updateStatus: (id, data) => api.patch(`/procurements/${id}/status`, data),
+};
+
 // User API
 export const userAPI = {
   // Login user
